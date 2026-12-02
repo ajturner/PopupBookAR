@@ -125,12 +125,46 @@ async function testLens(browser) {
     await page.evaluate(() => (document.querySelector("#feature-sheet").open = false));
   }
 
+  const descriptions = () =>
+    page.evaluate(() => [...document.querySelectorAll("#layer-list calcite-list-item")].map((item) => item.getAttribute("description") ?? ""));
+  const within = /· \d+ within 250 m/;
+
   await page.click("#open-layers");
-  await page.waitForFunction(() => document.querySelectorAll("#hub-list calcite-list-item").length > 0, null, { timeout: 60_000 }).catch(() => {});
-  const catalogs = await page.locator("#catalogs calcite-chip").allTextContents();
-  check("lens: finds Hub sites covering the location", catalogs.length > 1, catalogs.slice(0, 3).join(", "));
-  const layers = await page.locator("#hub-list calcite-list-item").count();
-  check("lens: lists layers from the Hub catalog", layers > 0, `${layers} layers`);
+  // Wait for every found layer to report how much it has nearby.
+  await page.waitForFunction(
+    () => {
+      const texts = [...document.querySelectorAll("#layer-list calcite-list-item")].map((item) => item.getAttribute("description") ?? "");
+      return texts.some((text) => /· [1-9]\d* within 250 m/.test(text)) && !texts.some((text) => /checking|loading|Looking/.test(text));
+    },
+    null,
+    { timeout: 90_000 },
+  ).catch(() => {});
+  const summary = await page.textContent("#sources-summary");
+  check("lens: picks a Hub site for this place", /^From /.test(summary ?? ""), summary ?? "");
+  const counted = (await descriptions()).filter((text) => within.test(text));
+  check("lens: says how much each layer has nearby", counted.length > 1, `${counted.length} layers counted`);
+  const eventsText = await page.evaluate(() => document.querySelector('#layer-list calcite-list-item[label="Events near you"]')?.getAttribute("description") ?? "");
+  check("lens: looks for events near you", /upcoming within 3(\.0)? km/.test(eventsText), eventsText);
+
+  // Sources: the sites covering this place, one of which becomes a favourite.
+  await page.click("#open-sources");
+  await page.waitForFunction(() => document.querySelectorAll("#site-list calcite-list-item").length > 1, null, { timeout: 30_000 }).catch(() => {});
+  const sites = await page.evaluate(() => [...document.querySelectorAll("#site-list calcite-list-item")].map((item) => item.getAttribute("label")));
+  check("lens: lists Hub sites covering the location", sites.length > 1, sites.slice(0, 3).join(", "));
+  await page.locator("#site-list calcite-list-item calcite-action").first().click();
+  await page.waitForTimeout(300);
+  const favorites = await page.evaluate(() => window.lens.book.listFavorites().map((site) => site.title));
+  check("lens: stars a site as a favourite", favorites.length === 1, favorites.join(", "));
+
+  // Everything chosen should still be there after leaving and coming back.
+  await page.reload();
+  await page.waitForFunction(() => window.lens?.scene.featureCount > 0, null, { timeout: 60_000 }).catch(() => {});
+  const kept = await page.evaluate(() => ({
+    favorites: window.lens.book.listFavorites().map((site) => site.title),
+    layers: [...window.lens.active.keys()],
+  }));
+  check("lens: remembers favourites", kept.favorites.join() === favorites.join(), kept.favorites.join(", "));
+  check("lens: remembers the layers that were on", kept.layers.includes("dc-trees"), kept.layers.join(", "));
   check("lens: has no script errors", errors.length === 0, errors.join("; "));
   await page.close();
 }

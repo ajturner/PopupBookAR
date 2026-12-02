@@ -39,8 +39,16 @@ npm run dev:phone    # HTTPS on your local network with a self-signed certificat
 
 ### World Lens
 
-- Finds the Hub sites whose area covers your location, searches the local open-data site's catalog for
-  feature layers, and falls back to all of ArcGIS Hub.
+- **Near you**: finds the Hub sites whose area covers your location and searches the most-used one for
+  feature layers. Every layer is asked how many features it has within 250 m; layers are sorted by that,
+  and the ones with nothing nearby are tucked away.
+- **Sources**: choose which Hub sites to look in. *Near you* ranks local sites by how much they are used,
+  *Favorites* are sites you have starred, and *Search* finds a site by name, place or address
+  (e.g. `opendata.dc.gov`). Several sources are searched together. A source that doesn't cover where you
+  are is skipped until it does.
+- **Events near you**: upcoming public Hub events within 3 km appear as their own purple markers.
+- Sources, favorites and the layers you had on are remembered on the device. Signing in to ArcGIS, to
+  share them across devices, is not built yet.
 - Each layer describes itself (geometry type, id and label fields, symbol colour), so adding one needs no
   configuration. Points become pins; lines and polygon boundaries are drawn on the ground.
 - Three viewing modes, chosen automatically:
@@ -48,7 +56,7 @@ npm run dev:phone    # HTTPS on your local network with a self-signed certificat
   - **Camera**: camera feed steered by the compass, for iPhone and other browsers without WebXR.
   - **Preview**: drag to look around; no permissions needed.
 - Markers are aligned to true north from the compass, with a manual trim under **Align**.
-- Useful URL parameters: `?lat=..&lon=..` simulates a location, `?catalog=opendata.dc.gov` searches one Hub site.
+- Useful URL parameters: `?lat=..&lon=..` simulates a location, `?catalog=opendata.dc.gov` adds a Hub site to your sources.
 
 ### Community Designer
 

@@ -28,6 +28,17 @@ const pinGeometry = (() => {
   return merged;
 })();
 
+const eventGeometry = (() => {
+  // Events stand out from data: a diamond on a stem.
+  const stem = new THREE.CylinderGeometry(0.06, 0.06, 1.2, 8).translate(0, 0.6, 0);
+  const head = new THREE.OctahedronGeometry(0.5).translate(0, 1.7, 0);
+  const merged = new THREE.BufferGeometry();
+  const position = new Float32Array([...stem.toNonIndexed().attributes.position.array, ...head.toNonIndexed().attributes.position.array]);
+  merged.setAttribute("position", new THREE.BufferAttribute(position, 3));
+  merged.computeVertexNormals();
+  return merged;
+})();
+
 function makeLabel(text: string, color: string): THREE.Sprite {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
@@ -146,7 +157,7 @@ export class LensScene {
     this.geoRoot.add(group);
 
     for (const feature of features) {
-      const pin = new THREE.Mesh(pinGeometry, this.materialFor(feature.color));
+      const pin = new THREE.Mesh(feature.shape === "event" ? eventGeometry : pinGeometry, this.materialFor(feature.color));
       pin.userData.key = feature.key;
       const marker: Marker = { feature, pin, label: null };
       this.markers.set(feature.key, marker);
@@ -337,7 +348,8 @@ export class LensScene {
       .map((marker) => ({ marker, distance: marker.pin.position.distanceTo(viewerLocal) }))
       .sort((a, b) => a.distance - b.distance);
     nearest.forEach(({ marker, distance }, index) => {
-      const wanted = index < MAX_LABELS && (distance < LABEL_RANGE || marker.feature.kind !== "point");
+      // Events are few and worth walking to, so they are always named.
+      const wanted = marker.feature.shape === "event" || (index < MAX_LABELS && (distance < LABEL_RANGE || marker.feature.kind !== "point"));
       if (wanted && !marker.label) {
         marker.label = makeLabel(marker.feature.label, marker.feature.color);
         marker.label.userData.key = marker.feature.key;
