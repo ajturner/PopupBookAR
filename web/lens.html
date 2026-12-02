@@ -24,6 +24,11 @@
 
       <calcite-notice id="message" icon="information" closable scale="s"><div slot="message" id="message-text"></div></calcite-notice>
 
+      <calcite-notice id="guide" icon="pin-plus" kind="brand" scale="s">
+        <div slot="message" id="guide-text"></div>
+        <calcite-button slot="actions-end" id="guide-done" appearance="transparent" scale="s">Done</calcite-button>
+      </calcite-notice>
+
       <section class="card" id="welcome">
         <h1>World Lens</h1>
         <p>
@@ -85,13 +90,18 @@
         </calcite-panel>
       </calcite-sheet>
 
-      <calcite-sheet id="align-sheet" label="Align" position="block-end" height="s">
+      <calcite-sheet id="align-sheet" label="Align" position="block-end" height="m">
         <calcite-panel heading="Line up with the world" closable id="align-panel">
           <div class="sheet-body">
             <p class="muted">
-              Compasses drift near buildings and metal. If markers sit to one side of the real thing, rotate them
-              into place.
+              Location and compass are only so accurate. If a marker sits away from the real thing, match it: tap
+              the marker, then tap where it really is. A second match further away corrects rotation too.
             </p>
+            <div class="actions">
+              <calcite-button id="match" icon-start="pin-plus">Match a marker</calcite-button>
+              <calcite-button id="match-clear" appearance="outline" kind="neutral" hidden>Clear matches</calcite-button>
+            </div>
+            <p class="muted" id="align-status"></p>
             <calcite-label>
               Rotate markers
               <calcite-slider id="trim" min="-45" max="45" step="1" value="0" label-handles ticks="15"></calcite-slider>

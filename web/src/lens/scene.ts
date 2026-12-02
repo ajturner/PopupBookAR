@@ -8,6 +8,7 @@
  */
 import * as THREE from "three";
 import { toEastNorth, type LatLon } from "../shared/geo";
+import { solvePlacement, spread, withMatch, MIN_SPREAD, type Match } from "./calibration";
 import type { LensFeature } from "./layers";
 import type { OrientationSensor } from "./sensors";
 import { extentOf, insideRings, nearestOnPaths, type Point2 } from "./shapes";
@@ -149,6 +150,16 @@ interface Marker {
   opacityStep: number;
 }
 
+/** What a tap on the view landed on. */
+export interface Tap {
+  feature: LensFeature | null;
+  /** The spot on the ground under the tap, if the tap was on the ground at all. */
+  ground: THREE.Vector3 | null;
+}
+
+/** How far away a tap on the ground can be and still be taken seriously. */
+const GROUND_TAP_RANGE = 300;
+
 export class LensScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.1, 5000);
@@ -182,6 +193,20 @@ export class LensScene {
   private insideKeys = "";
   /** The compass is noisy, so north in AR is a running average of many readings. */
   private readonly north = new AngleAverage(6);
+
+  /** Where motion tracking puts the geographic origin, before any matching by hand. */
+  private readonly basePosition = new THREE.Vector3();
+  /** Height of the real ground in AR, found by the phone rather than assumed. */
+  private floorY = 0;
+  private floorSeenAt = 0;
+  private hitSource: XRHitTestSource | null = null;
+  /** Holds the origin to the real world as the phone refines its map of the surroundings. */
+  private originAnchor: XRAnchor | null = null;
+  private anchorPending = false;
+  /** Markers matched by hand to their real positions, and the correction that follows from them. */
+  private matches: Match[] = [];
+  private matchYaw = 0;
+  private readonly matchShift = new THREE.Vector3();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -301,11 +326,79 @@ export class LensScene {
 
   /** The feature under a screen point (CSS pixels), if any. */
   pick(clientX: number, clientY: number): LensFeature | null {
+    return this.tapAt(clientX, clientY).feature;
+  }
+
+  /** What is under a screen point (CSS pixels): a feature, and the ground behind it. */
+  tapAt(clientX: number, clientY: number): Tap {
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(ndc, this.activeCamera());
-    return this.pickWith(raycaster);
+    return this.tapWith(raycaster);
+  }
+
+  private tapWith(raycaster: THREE.Raycaster): Tap {
+    const ground = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.geoRoot.position.y), new THREE.Vector3());
+    const near = ground && ground.distanceTo(raycaster.ray.origin) <= GROUND_TAP_RANGE;
+    return { feature: this.pickWith(raycaster), ground: near ? ground : null };
+  }
+
+  /** Where a feature's marker is on screen (CSS pixels), for automated checks. */
+  screenPosition(key: string): { x: number; y: number } | null {
+    const marker = this.markers.get(key);
+    if (!marker) return null;
+    const point = marker.pin.position.clone().applyMatrix4(this.geoRoot.matrixWorld).project(this.activeCamera());
+    if (point.z > 1) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: rect.left + ((point.x + 1) / 2) * rect.width, y: rect.top + ((1 - point.y) / 2) * rect.height };
+  }
+
+  // ------------------------------------------------------------- matching
+
+  /** How many markers have been matched to the real world by hand. */
+  get matchCount(): number {
+    return this.matches.length;
+  }
+
+  /** True when the matches are far enough apart to have corrected rotation too. */
+  get rotationMatched(): boolean {
+    return this.matches.length >= 2 && spread(this.matches) >= MIN_SPREAD;
+  }
+
+  /** In AR: whether the phone has found the real ground, and is holding the origin to the world. */
+  get tracking(): { ground: boolean; anchored: boolean } {
+    return { ground: this.floorSeenAt > 0 && this.lastFrame - this.floorSeenAt < 5000, anchored: this.originAnchor !== null };
+  }
+
+  /**
+   * "This marker belongs there." Moves everything so the feature sits on the
+   * given spot (from `tapAt`); a second match some way off corrects rotation.
+   */
+  match(key: string, ground: THREE.Vector3): boolean {
+    const marker = this.markers.get(key);
+    if (!marker) return false;
+    this.matches = withMatch(this.matches, {
+      key,
+      local: [marker.pin.position.x, marker.pin.position.z],
+      world: [ground.x, ground.z],
+    });
+    this.applyMatches();
+    return true;
+  }
+
+  clearMatches(): void {
+    this.matches = [];
+    this.matchYaw = 0;
+    this.matchShift.set(0, 0, 0);
+  }
+
+  private applyMatches(): void {
+    const tracked = this.baseRotation + THREE.MathUtils.degToRad(this.headingTrim);
+    const placement = solvePlacement(this.matches, tracked + this.matchYaw);
+    if (!placement) return;
+    this.matchYaw = placement.yaw - tracked;
+    this.matchShift.set(placement.x - this.basePosition.x, 0, placement.z - this.basePosition.z);
   }
 
   private pickWith(raycaster: THREE.Raycaster): LensFeature | null {
@@ -329,10 +422,11 @@ export class LensScene {
   }
 
   /** Full world-tracked AR. `overlay` stays visible on top of the camera view. */
-  async startXR(overlay: HTMLElement, onSelect: (feature: LensFeature | null) => void): Promise<void> {
+  async startXR(overlay: HTMLElement, onTap: (tap: Tap) => void): Promise<void> {
     const session = await navigator.xr!.requestSession("immersive-ar", {
       requiredFeatures: ["local-floor"],
-      optionalFeatures: ["dom-overlay"],
+      // Hit-testing finds the real ground; anchors hold things to it as tracking improves.
+      optionalFeatures: ["dom-overlay", "hit-test", "anchors"],
       domOverlay: { root: overlay },
     });
     this.renderer.xr.setReferenceSpaceType("local-floor");
@@ -340,6 +434,7 @@ export class LensScene {
     this.setMode("xr");
     // The first frames have no pose yet, so alignment happens inside the render loop.
     this.alignPending = true;
+    void this.watchGround(session);
 
     session.addEventListener("select", (event) => {
       const pose = event.frame.getPose(event.inputSource.targetRaySpace, this.renderer.xr.getReferenceSpace()!);
@@ -350,13 +445,69 @@ export class LensScene {
       raycaster.ray.direction.set(0, 0, -1).transformDirection(matrix);
       // Labels are sized relative to the camera, which the ray test needs to know.
       raycaster.camera = this.activeCamera();
-      onSelect(this.pickWith(raycaster));
+      onTap(this.tapWith(raycaster));
     });
     session.addEventListener("end", () => {
-      this.setMode("preview");
-      this.geoRoot.position.set(0, 0, 0);
+      this.hitSource = null;
+      this.originAnchor = null;
+      this.anchorPending = false;
+      this.floorY = 0;
+      this.floorSeenAt = 0;
+      this.basePosition.set(0, 0, 0);
       this.baseRotation = 0;
+      this.setMode("preview");
     });
+  }
+
+  /** Keep looking at the ground a couple of steps ahead, to learn how high it really is. */
+  private async watchGround(session: XRSession): Promise<void> {
+    if (!session.requestHitTestSource || typeof XRRay === "undefined") return;
+    try {
+      const viewer = await session.requestReferenceSpace("viewer");
+      const ahead = new XRRay({ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: -0.75, z: -0.66, w: 0 });
+      this.hitSource = (await session.requestHitTestSource({ space: viewer, offsetRay: ahead })) ?? null;
+    } catch (error) {
+      console.warn("Ground detection is not available", error);
+    }
+  }
+
+  /** The parts of AR tracking that need the current frame: ground height and the origin's anchor. */
+  private trackWorld(camera: THREE.Camera, dt: number): void {
+    const frame = this.renderer.xr.getFrame() as XRFrame | null;
+    const space = this.renderer.xr.getReferenceSpace();
+    if (!frame || !space) return;
+
+    if (this.hitSource) {
+      const pose = frame.getHitTestResults(this.hitSource)[0]?.getPose(space);
+      const drop = pose ? camera.matrixWorld.elements[13] - pose.transform.position.y : 0;
+      // Only surfaces about where the ground should be under someone holding a phone: not tables or car roofs.
+      if (pose && drop > 0.9 && drop < 2.3) {
+        const first = this.floorSeenAt === 0;
+        this.floorY += (pose.transform.position.y - this.floorY) * (first ? 1 : blend(dt, 1.5));
+        this.floorSeenAt = this.lastFrame;
+      }
+    }
+
+    if (this.anchorPending && frame.createAnchor) {
+      this.anchorPending = false;
+      const at = new XRRigidTransform({ x: this.basePosition.x, y: this.floorY, z: this.basePosition.z });
+      frame.createAnchor(at, space)?.then(
+        (anchor) => {
+          this.originAnchor?.delete();
+          this.originAnchor = anchor;
+        },
+        (error) => console.warn("Could not anchor to the world", error),
+      );
+    }
+    if (this.originAnchor && frame.trackedAnchors?.has(this.originAnchor)) {
+      const pose = frame.getPose(this.originAnchor.anchorSpace, space);
+      if (pose) {
+        // The phone has revised where this spot is; follow it gently.
+        const follow = blend(dt, 0.4);
+        this.basePosition.x += (pose.transform.position.x - this.basePosition.x) * follow;
+        this.basePosition.z += (pose.transform.position.z - this.basePosition.z) * follow;
+      }
+    }
   }
 
   /** Camera feed behind the scene, steered by the compass. Works where WebXR doesn't. */
@@ -382,8 +533,9 @@ export class LensScene {
    */
   align(): void {
     this.north.reset();
+    this.clearMatches();
     if (this.mode !== "xr") {
-      this.geoRoot.position.set(0, 0, 0);
+      this.basePosition.set(0, 0, 0);
       this.baseRotation = 0;
       return;
     }
@@ -391,7 +543,10 @@ export class LensScene {
     this.baseRotation = this.northSample(camera) ?? this.sessionYaw(camera);
     // The viewer is standing at the geographic origin right now.
     const position = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
-    this.geoRoot.position.set(position.x, 0, position.z);
+    this.basePosition.set(position.x, 0, position.z);
+    this.originAnchor?.delete();
+    this.originAnchor = null;
+    this.anchorPending = true;
     this.viewer = this.origin;
   }
 
@@ -415,6 +570,7 @@ export class LensScene {
   private setMode(mode: LensMode): void {
     this.mode = mode;
     this.settled = false;
+    this.clearMatches();
     this.video.hidden = mode !== "window";
     this.ground.visible = mode === "preview";
     this.rings.visible = mode !== "preview";
@@ -647,8 +803,10 @@ export class LensScene {
         this.align();
       }
       // Keep refining north: any single compass reading can be several degrees off.
-      const sample = this.alignPending ? null : this.northSample(camera);
+      // Once someone has matched markers by hand, their word beats the compass.
+      const sample = this.alignPending || this.matches.length ? null : this.northSample(camera);
       if (sample !== null) this.baseRotation = this.north.add(sample, dt);
+      if (!this.alignPending) this.trackWorld(camera, dt);
       return;
     }
 
@@ -675,7 +833,8 @@ export class LensScene {
     this.lastFrame = time;
 
     this.steer(dt);
-    this.geoRoot.rotation.y = this.baseRotation + THREE.MathUtils.degToRad(this.headingTrim);
+    this.geoRoot.rotation.y = this.baseRotation + THREE.MathUtils.degToRad(this.headingTrim) + this.matchYaw;
+    this.geoRoot.position.set(this.basePosition.x + this.matchShift.x, this.floorY, this.basePosition.z + this.matchShift.z);
     this.geoRoot.updateMatrixWorld(true);
 
     const camera = this.activeCamera();

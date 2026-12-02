@@ -131,6 +131,26 @@ async function testLens(browser) {
     page.evaluate(() => [...document.querySelectorAll("#layer-list calcite-list-item")].map((item) => item.getAttribute("description") ?? ""));
   const within = /· \d+ within 250 m/;
 
+  // Match a marker to the real world: tap it, then tap where it belongs.
+  if (target) {
+    await page.click("#open-align");
+    await page.click("#match");
+    await page.waitForTimeout(600);
+    await page.mouse.click(target.x, target.y);
+    await page.waitForTimeout(300);
+    const prompt = (await page.textContent("#guide-text")) ?? "";
+    check("lens: asks where a tapped marker really is", prompt.startsWith("Now tap the ground"), prompt);
+    const spot = { x: 150, y: 520 };
+    const key = await page.evaluate(({ x, y }) => window.lens.scene.tapAt(x, y).feature?.key, target);
+    await page.mouse.click(spot.x, spot.y);
+    await page.waitForTimeout(600);
+    const moved = await page.evaluate((k) => window.lens.scene.screenPosition(k), key);
+    const off = moved ? Math.hypot(moved.x - spot.x, moved.y - spot.y) : Infinity;
+    check("lens: moves a matched marker to where it was tapped", off < 4, `${off.toFixed(1)} px away`);
+    check("lens: counts the match", (await page.evaluate(() => window.lens.scene.matchCount)) === 1);
+    await page.click("#guide-done");
+  }
+
   await page.click("#open-layers");
   // Wait for every found layer to report how much it has nearby.
   await page.waitForFunction(

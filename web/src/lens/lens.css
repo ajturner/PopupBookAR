@@ -36,7 +36,8 @@ calcite-panel calcite-notice {
   margin: 0.75rem 1rem;
 }
 
-#message {
+#message,
+#guide {
   align-self: center;
   max-width: 26rem;
 }
@@ -62,4 +63,9 @@ calcite-panel calcite-notice {
 
 .inside-row[hidden] {
   display: none;
+}
+
+/* Matching instructions stay at the top, clear of the ground you need to tap. */
+#guide {
+  margin-bottom: auto;
 }

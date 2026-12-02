@@ -58,6 +58,11 @@ npm run dev:phone    # HTTPS on your local network with a self-signed certificat
 - Markers are aligned to true north from the compass, with a manual trim under **Align**. Compass and
   location readings are steadied so the view doesn't shake: in AR, north is a running average of the
   compass against the phone's own motion tracking.
+- **Match a marker** (under **Align**): tap a marker, then tap where the thing it marks really is, and
+  everything moves to fit. A second match at least 5 m away corrects rotation too. Matches last until you
+  re-anchor or change mode.
+- In AR the phone finds the real ground instead of assuming its height, and holds the scene to a world
+  anchor so it follows the phone's own tracking corrections (Chrome on Android, where supported).
 - The nearest features in view are named on screen with their distance. Labels keep a constant size, never
   overlap, and stack in rows where features line up.
 - Further away means smaller and fainter, and rings on the ground mark 10, 25, 50 and 100 m. Markers are
