@@ -1,125 +1,115 @@
-using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-using SimpleJSON; 
-using UnityEngine.Events;
+using SimpleJSON;
 
+/// <summary>Loads one ArcGIS layer around the viewer and places a marker per feature.</summary>
 public class LoadData : MonoBehaviour
 {
     // Set of markers to randomly use (variations like trees or buildings)
     public List<GameObject> allMarkers;
 
-    [SerializeField, Tooltip("Search radius for features, in meters")]
+    [Tooltip("Search radius for features, in meters")]
     public float markerDistance = 100;
-    [SerializeField, Tooltip("..")]
+    [Tooltip("Uniform scale applied to each marker")]
     public float markerScale = 1;
-    
-    [SerializeField, Tooltip("..")]
+    [Tooltip("Height of markers above the session floor, in meters")]
     public float markerAltitude = 0;
 
-    // DC Trees
-    [SerializeField, Tooltip("URL to the ArcGIS Feature Layer")]
+    [Tooltip("URL to the ArcGIS Feature Layer")]
     public string markerLayerUrl = "https://services.arcgis.com/bkrWlSKcjUDFDtgw/ArcGIS/rest/services/DC_Trees_Republished/FeatureServer/0";
-    [SerializeField, Tooltip("Attribute of unique identifier.")]
+    [Tooltip("Attribute of unique identifier.")]
     public string markerLayerId = "OBJECTID";
-    [SerializeField, Tooltip("Attribute to show on text overlay.")]
+    [Tooltip("Attribute to show on text overlay.")]
     public string markerLayerDisplay = "OBJECTID";
-    [SerializeField, Tooltip("Geometry type of the feature layer (point, line, polygon)")]
+    [Tooltip("Geometry type of the feature layer (point, polygon)")]
     public string markerLayerType = "point";
 
     public GameObject signPost = null;
 
-
     public LocationController locationController;
     public Button loadDataButton;
 
-    // Store created markers to prevent duplicates
-    private Dictionary<string, GameObject> m_markers = new Dictionary<string, GameObject>();
+    // Created markers and where they are on Earth, keyed by feature id.
+    private readonly Dictionary<string, GameObject> m_markers = new Dictionary<string, GameObject>();
+    private readonly Dictionary<string, Vector2d> m_markerCoordinates = new Dictionary<string, Vector2d>();
 
     private bool m_locationUpdatedSubscribed = false;
 
-    void Awake() {
-        loadDataButton.onClick.AddListener(UpdateData);
+    private struct Vector2d
+    {
+        public double lat, lon;
     }
 
-    void disableButton() {
-        loadDataButton.interactable = false;
-
+    void Awake()
+    {
+        if (loadDataButton != null) loadDataButton.onClick.AddListener(UpdateData);
     }
 
     public void UpdateData()
-    {    
-        print("GetData: " + markerLayerUrl);
-
-        // Only subscribe to location updates the first time trees are loaded
-        if(!m_locationUpdatedSubscribed) {
-            // Listen for location updates
-            locationController.locationUpdated.AddListener(UpdateData);
+    {
+        // Only subscribe to location updates the first time data is loaded
+        if (!m_locationUpdatedSubscribed)
+        {
+            locationController.locationUpdated.AddListener(OnLocationUpdated);
             m_locationUpdatedSubscribed = true;
         }
 
-        GeoService.GetData(markerLayerUrl, locationController.viewerLocation, markerLayerType, markerDistance, addMarkers);
-        
-        disableButton();
+        if (loadDataButton != null) loadDataButton.interactable = false;
 
+        GeoService.GetData(markerLayerUrl, locationController.Latitude, locationController.Longitude,
+            markerLayerType, markerDistance, new[] { markerLayerId, markerLayerDisplay }, AddMarkers);
     }
-    void addMarkers(JSONNode features) 
+
+    private void OnLocationUpdated()
     {
-        for (int i = 0; i <= features.Count; i++)
+        // A new fix moves the geographic origin, so re-place existing markers before loading more.
+        foreach (KeyValuePair<string, GameObject> entry in m_markers)
         {
-            Vector2 markerLocation = new Vector2(features[i]["geometry"]["y"], features[i]["geometry"]["x"]);
-            if(markerLayerType == "polygon")
-            {
-                markerLocation = new Vector2(features[i]["centroid"]["y"], features[i]["centroid"]["x"]);
-            } 
-            
-            string markerId = features[i]["attributes"][markerLayerId];
-
-            // Check if marker is already created. if not then add to scene and memory hash
-            if(markerId != null) {
-                m_markers.TryGetValue(markerId, out GameObject existingMarker);
-                
-                if(!existingMarker) {
-                    GameObject marker = addMarker(markerLocation, features[i]["attributes"][markerLayerDisplay]);
-                    m_markers.Add(markerId, marker);
-                }
-            }
-
-        }                                   
+            Vector2d c = m_markerCoordinates[entry.Key];
+            entry.Value.transform.position = locationController.GeoToWorld(c.lat, c.lon, markerAltitude);
+        }
+        UpdateData();
     }
 
-    // TODO: change this to use ARAnchor or ARKitGeoAnchors (iOS only)
-    // https://github.com/Unity-Technologies/arfoundation-samples/tree/main/Assets/Scenes/ARKit/ARKitGeoAnchors
-    GameObject addMarker(Vector2 markerLocation, string label)
+    private void AddMarkers(JSONNode features)
     {
-        Vector3 ucsLocation = GPSEncoder.GPSToUCS(markerLocation, locationController.viewerLocation);
-        ucsLocation.y += markerAltitude;
+        if (allMarkers == null || allMarkers.Count == 0) return;
 
-        // Let's choose a marker shape!
-        GameObject marker = allMarkers[UnityEngine.Random.Range(0, allMarkers.Count)];
+        string geometryKey = markerLayerType == "polygon" ? "centroid" : "geometry";
 
-        GameObject markerObject = Instantiate(marker, ucsLocation, Quaternion.identity);
+        for (int i = 0; i < features.Count; i++)
+        {
+            JSONNode feature = features[i];
+            JSONNode geometry = feature[geometryKey];
+            string markerId = feature["attributes"][markerLayerId];
 
-        // Add a signpost
-        if(signPost != null) {
-            GameObject sign = Instantiate(signPost, Vector3.zero, Quaternion.identity);
-            sign.GetComponent<GeoMarkerController>().markerLabel = label;
-            
-            sign.transform.parent = markerObject.transform;
-            
-            // We need to put the gameobject coincident with its parent.
-            // But potentially higher...
+            // Skip features without an id or a location, and ones we already placed.
+            if (markerId == null || geometry == null || !geometry.HasKey("x") || m_markers.ContainsKey(markerId))
+                continue;
+
+            var coordinate = new Vector2d { lat = geometry["y"].AsDouble, lon = geometry["x"].AsDouble };
+            m_markers.Add(markerId, AddMarker(coordinate, feature["attributes"][markerLayerDisplay]));
+            m_markerCoordinates.Add(markerId, coordinate);
+        }
+    }
+
+    private GameObject AddMarker(Vector2d coordinate, string label)
+    {
+        Vector3 position = locationController.GeoToWorld(coordinate.lat, coordinate.lon, markerAltitude);
+
+        GameObject marker = allMarkers[Random.Range(0, allMarkers.Count)];
+        GameObject markerObject = Instantiate(marker, position, Quaternion.identity);
+        markerObject.transform.localScale = new Vector3(markerScale, markerScale, markerScale);
+
+        if (signPost != null)
+        {
+            GameObject sign = Instantiate(signPost, markerObject.transform);
             sign.transform.localPosition = Vector3.zero;
+            GeoMarkerController controller = sign.GetComponent<GeoMarkerController>();
+            if (controller != null) controller.markerLabel = label ?? "";
         }
 
-        markerObject.transform.localScale = new Vector3(markerScale, markerScale, markerScale);   
         return markerObject;
-    }
-
-    // Update is called once per frame
-    void Update()
-    {        
     }
 }

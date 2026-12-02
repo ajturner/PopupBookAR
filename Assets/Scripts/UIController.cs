@@ -1,49 +1,16 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.SceneManagement;
 
-public class UIController : MonoBehaviour
+/// <summary>Home menu: choose between the Community Designer and the World Lens.</summary>
+public class UIController : PanelUIController
 {
-    [SerializeField]
-    private GameObject welcomePanel;
+    [SerializeField] private Button loadDesignerButton;
+    [SerializeField] private Button loadLensButton;
 
-    [SerializeField]
-    private Button infoPanel;    
-
-    [SerializeField]
-    private Button dismissButton;
-
-    [SerializeField]
-    private Button loadDesignerButton;
-
-    [SerializeField]
-    private Button loadLensButton;
-
-    void Awake()
+    protected override void Awake()
     {
-        dismissButton.onClick.AddListener(Dismiss);
-
-        loadDesignerButton.onClick.AddListener(LoadDesignerScene);
-
-        loadLensButton.onClick.AddListener(LoadLensScene);
-
-        infoPanel.onClick.AddListener(Show);
+        base.Awake();
+        Bind(loadDesignerButton, () => LoadScene(DesignerScene));
+        Bind(loadLensButton, () => LoadScene(LensScene));
     }
-    
-    private void LoadDesignerScene()
-    {
-        SceneManager.LoadScene("CommunityDesigner");
-    }
-
-    private void LoadLensScene()
-    {
-        SceneManager.LoadScene("WorldLens");
-    }
-
-    private void Show() => welcomePanel.SetActive(true);
-
-    private void Dismiss() => welcomePanel.SetActive(false);
-
 }

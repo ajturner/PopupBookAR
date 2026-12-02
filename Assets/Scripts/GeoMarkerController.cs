@@ -1,29 +1,28 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 using TMPro;
 
 public class GeoMarkerController : MonoBehaviour
 {
-    [SerializeField, Tooltip("Label to show on top of marker")]
-    public string markerLabel = "Your Ad Here!";
+    [Tooltip("Label to show on top of marker")]
+    public string markerLabel = "";
 
-    [SerializeField, Tooltip("Object with a TextMesh Pro component")]
+    [Tooltip("Object with a TextMesh Pro component")]
     public GameObject textObject;
 
-    // Start is called before the first frame update
     void Start()
     {
-        TMP_Text mText = textObject.GetComponent<TextMeshPro>();
-        mText.text = markerLabel;
-        
+        if (textObject == null) return;
+        TMP_Text text = textObject.GetComponent<TMP_Text>();
+        if (text != null) text.text = markerLabel;
     }
 
-    // Update is called once per frame
-    void Update()
+    void LateUpdate()
     {
-
-        // Text should face user
-        // textObject.transform.LookAt(Camera.main.transform);
+        // Keep the label readable: turn it to face the viewer, staying upright.
+        Camera cam = Camera.main;
+        if (textObject == null || cam == null) return;
+        Vector3 away = textObject.transform.position - cam.transform.position;
+        away.y = 0;
+        if (away.sqrMagnitude > 0.0001f) textObject.transform.rotation = Quaternion.LookRotation(away);
     }
 }

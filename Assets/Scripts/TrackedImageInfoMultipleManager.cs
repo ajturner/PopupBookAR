@@ -1,8 +1,13 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
+/// <summary>
+/// Shows a prefab on top of each tracked card. Prefabs are matched to cards by
+/// name: the prefab name must equal the reference image name in the library.
+/// </summary>
 [RequireComponent(typeof(ARTrackedImageManager))]
 public class TrackedImageInfoMultipleManager : MonoBehaviour
 {
@@ -13,20 +18,20 @@ public class TrackedImageInfoMultipleManager : MonoBehaviour
     private GameObject[] arObjectsToPlace;
 
     [SerializeField]
-    private Vector3 scaleFactor = new Vector3(0.1f,0.1f,0.1f);
+    private Vector3 scaleFactor = new Vector3(0.1f, 0.1f, 0.1f);
 
     private ARTrackedImageManager m_TrackedImageManager;
 
-    private Dictionary<string, GameObject> arObjects = new Dictionary<string, GameObject>();
+    private readonly Dictionary<string, GameObject> arObjects = new Dictionary<string, GameObject>();
 
     void Awake()
     {
         m_TrackedImageManager = GetComponent<ARTrackedImageManager>();
-        
-        // setup all game objects in dictionary
-        foreach(GameObject arObject in arObjectsToPlace)
+
+        if (arObjectsToPlace == null) return;
+        foreach (GameObject arObject in arObjectsToPlace)
         {
-            Debug.Log($"TrackedImage: loading trackedImage.referenceImage.name: {arObject.name}");
+            if (arObject == null || arObjects.ContainsKey(arObject.name)) continue;
 
             GameObject newARObject = Instantiate(arObject, Vector3.zero, Quaternion.identity);
             newARObject.name = arObject.name;
@@ -38,63 +43,47 @@ public class TrackedImageInfoMultipleManager : MonoBehaviour
 
     void OnEnable()
     {
-        m_TrackedImageManager.trackedImagesChanged += OnTrackedImagesChanged;
+        m_TrackedImageManager.trackablesChanged.AddListener(OnTrackedImagesChanged);
     }
 
     void OnDisable()
     {
-        m_TrackedImageManager.trackedImagesChanged -= OnTrackedImagesChanged;
+        m_TrackedImageManager.trackablesChanged.RemoveListener(OnTrackedImagesChanged);
     }
 
-    void OnTrackedImagesChanged(ARTrackedImagesChangedEventArgs eventArgs)
+    void OnTrackedImagesChanged(ARTrackablesChangedEventArgs<ARTrackedImage> eventArgs)
     {
-        foreach (ARTrackedImage trackedImage in eventArgs.added)
-        {
-            UpdateARImage(trackedImage);
-        }
+        foreach (ARTrackedImage trackedImage in eventArgs.added) UpdateARImage(trackedImage);
+        foreach (ARTrackedImage trackedImage in eventArgs.updated) UpdateARImage(trackedImage);
 
-        foreach (ARTrackedImage trackedImage in eventArgs.updated)
+        foreach (KeyValuePair<TrackableId, ARTrackedImage> removed in eventArgs.removed)
         {
-            UpdateARImage(trackedImage);
-        }
-
-        foreach (ARTrackedImage trackedImage in eventArgs.removed)
-        {
-            arObjects[trackedImage.name].SetActive(false);
+            if (removed.Value != null) SetVisible(removed.Value.referenceImage.name, false);
         }
     }
 
     private void UpdateARImage(ARTrackedImage trackedImage)
     {
-        // Display the name of the tracked image in the canvas
-        imageTrackedText.text = trackedImage.referenceImage.name;
+        string cardName = trackedImage.referenceImage.name;
+        if (!arObjects.TryGetValue(cardName, out GameObject arObject)) return;
 
-        // Assign and Place Game Object
-        AssignGameObject(trackedImage.referenceImage.name, trackedImage.transform.position, trackedImage.transform.rotation);
+        // Cards that leave the camera view stay in the "updated" list with a
+        // Limited/None tracking state rather than being removed, so hide them here.
+        if (trackedImage.trackingState != TrackingState.Tracking)
+        {
+            arObject.SetActive(false);
+            return;
+        }
 
-        Debug.Log($"TrackedImage: UpdateARImage trackedImage.referenceImage.name: {trackedImage.referenceImage.name}");
+        if (imageTrackedText != null) imageTrackedText.text = cardName;
+
+        arObject.transform.SetPositionAndRotation(trackedImage.transform.position, trackedImage.transform.rotation);
+        arObject.transform.localScale = scaleFactor;
+        arObject.SetActive(true);
     }
 
-    void AssignGameObject(string name, Vector3 newPosition, Quaternion newRotation)
+    private void SetVisible(string cardName, bool visible)
     {
-        if(arObjectsToPlace != null)
-        {
-            Debug.Log($"TrackedImage: AssignGameObject: {name}");
-
-            GameObject goARObject = arObjects[name];
-            goARObject.transform.position = newPosition;
-            goARObject.transform.rotation = newRotation;
-            goARObject.transform.localScale = scaleFactor;
-            goARObject.SetActive(true);
-
-            foreach(GameObject go in arObjects.Values)
-            {
-                // Debug.Log($"TrackedImage: Go in arObjects.Values =? name: {go.name} =? {name}");
-                if(go.name != name)
-                {
-                    // go.SetActive(false);
-                }
-            } 
-        }
+        if (arObjects.TryGetValue(cardName, out GameObject arObject)) arObject.SetActive(visible);
     }
 }
