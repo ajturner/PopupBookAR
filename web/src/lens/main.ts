@@ -32,6 +32,7 @@ import { LensLayer, type LayerSeed, type LensFeature } from "./layers";
 import { NEARBY_RADIUS, arrangeByCount, countNearby, eachLimited } from "./nearby";
 import { LensScene, type LensMode } from "./scene";
 import { OrientationSensor, watchLocation, type LocationFix } from "./sensors";
+import { PositionFilter } from "./smoothing";
 import { SourceBook, describeSources, effectiveSources, type EffectiveSources } from "./sources";
 import { load, save } from "./store";
 
@@ -96,6 +97,7 @@ const active = new Map<string, LensLayer>();
 const activeSeeds = new Map<string, LayerSeed>();
 const drawn = new Map<string, number | "loading" | "failed">();
 
+const steady = new PositionFilter();
 const book = new SourceBook();
 /** Hub sites covering this place; null until looked up. */
 let nearSites: HubSite[] | null = null;
@@ -129,6 +131,30 @@ function updateStatus(): void {
 }
 
 scene.onModeChange = updateStatus;
+
+/** Areas the viewer is standing in are named at the top of the view; tap one for its details. */
+const MAX_INSIDE = 3;
+scene.onInsideChange = (features) => {
+  const row = $("inside");
+  row.hidden = features.length === 0;
+  const chips = features.slice(0, MAX_INSIDE).map((feature) => {
+    const chip = document.createElement("calcite-button") as any;
+    chip.scale = "s";
+    chip.round = true;
+    chip.kind = "inverse";
+    chip.iconStart = "pin-tear";
+    chip.textContent = `In ${feature.label}`;
+    chip.addEventListener("click", () => void showFeature(feature));
+    return chip;
+  });
+  if (features.length > MAX_INSIDE) {
+    const more = document.createElement("calcite-chip") as any;
+    more.scale = "s";
+    more.textContent = `+${features.length - MAX_INSIDE} more`;
+    chips.push(more);
+  }
+  row.replaceChildren(...chips);
+};
 
 /** A dismissible message above the view, for things the person should know but needn't act on. */
 function note(text: string): void {
@@ -623,10 +649,12 @@ function onFix(fix: LocationFix): void {
   if (!hasRealFix) {
     // First real fix: everything so far was placed around the preview location.
     hasRealFix = true;
+    steady.update(fix);
     scene.setOrigin(fix);
     placeChanged();
   } else {
-    scene.setViewer(fix);
+    // Fixes wander by metres even when standing still; the view follows a steadied position.
+    scene.setViewer(steady.update(fix));
     const smallestRadius = Math.min(NEARBY_RADIUS, ...[...active.values()].map((layer) => layer.radius));
     if (distanceMeters(fix, queryCenter) > smallestRadius * 0.5) void reloadActiveLayers();
   }
@@ -755,8 +783,11 @@ $("trim").addEventListener("calciteSliderInput", (event) => {
   scene.headingTrim = Number((event.target as any).value);
 });
 $("realign").addEventListener("click", () => {
-  if (lastFix) scene.setOrigin(lastFix);
-  else scene.align();
+  if (lastFix) {
+    steady.reset();
+    steady.update(lastFix);
+    scene.setOrigin(lastFix);
+  } else scene.align();
   void reloadActiveLayers();
 });
 

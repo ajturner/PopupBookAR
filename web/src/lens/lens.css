@@ -51,3 +51,15 @@ calcite-panel calcite-notice {
 .sources-line span {
   min-width: 0;
 }
+
+/* The areas you are standing in: there is no marker to look at when you're inside one. */
+.inside-row {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.inside-row[hidden] {
+  display: none;
+}

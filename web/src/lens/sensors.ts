@@ -72,6 +72,12 @@ export class OrientationSensor {
     return normalizeDegrees(MathUtils.radToDeg(Math.atan2(forward.x, -forward.z)));
   }
 
+  /** False when the camera points nearly straight up or down, where a compass heading is meaningless. */
+  get headingReliable(): boolean {
+    const forward = new Vector3(0, 0, -1).applyQuaternion(this.quaternion);
+    return Math.hypot(forward.x, forward.z) > 0.5;
+  }
+
   private onOrientation = (event: DeviceOrientationEvent): void => {
     if (event.alpha == null || event.beta == null || event.gamma == null) return;
 
