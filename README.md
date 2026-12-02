@@ -73,6 +73,9 @@ tracking of printed cards under real lighting are untested.
 
 ## Unity app
 
+The plan for turning the prototype into a native app is in
+[`docs/native-app-plan.md`](docs/native-app-plan.md).
+
 Open the repository root with **Unity 6000.6.11f1**. Packages (AR Foundation 6.6, ARKit, ARCore) resolve
 from `Packages/manifest.json`.
 
