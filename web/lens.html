@@ -47,17 +47,34 @@
       </div>
 
       <calcite-sheet id="layers-sheet" label="Layers" position="block-end" height="l">
-        <calcite-panel heading="Layers near you" description="Found through ArcGIS Hub" closable id="layers-panel">
+        <calcite-panel heading="Near you" description="Public data and events around this spot" closable id="layers-panel">
           <div class="sheet-body">
-            <calcite-input-text id="layer-query" placeholder="Filter by topic, e.g. trees" icon="search" clearable label="Filter layers by topic"></calcite-input-text>
-            <calcite-label scale="s">
-              Search the catalog of
-              <calcite-chip-group id="catalogs" label="Catalog to search" selection-mode="single-persist" scale="s"></calcite-chip-group>
-            </calcite-label>
+            <calcite-input-text id="layer-query" placeholder="Search by topic, e.g. trees" icon="search" clearable label="Search layers by topic"></calcite-input-text>
+            <div class="sources-line">
+              <span class="muted" id="sources-summary">Finding Hub sites near you…</span>
+              <calcite-button id="open-sources" icon-start="organization" appearance="outline" scale="s">Sources</calcite-button>
+            </div>
           </div>
-          <calcite-list id="starter-list" label="Starter layers" selection-mode="none"></calcite-list>
-          <calcite-list id="hub-list" label="Layers from ArcGIS Hub" selection-mode="none"></calcite-list>
-          <calcite-notice id="hub-notice" open icon="information" scale="s"><div slot="message" id="hub-message">Searching ArcGIS Hub…</div></calcite-notice>
+          <calcite-list id="layer-list" label="Layers and events" selection-mode="none"></calcite-list>
+          <calcite-notice id="hub-notice" icon="information" scale="s"><div slot="message" id="hub-message"></div></calcite-notice>
+          <div class="sheet-body" id="empty-row" hidden>
+            <calcite-button id="toggle-empty" appearance="transparent" kind="neutral" scale="s" icon-start="chevron-down"></calcite-button>
+          </div>
+        </calcite-panel>
+      </calcite-sheet>
+
+      <calcite-sheet id="sources-sheet" label="Sources" position="block-end" height="l">
+        <calcite-panel heading="Sources" description="The Hub sites to look in" closable id="sources-panel">
+          <div class="sheet-body">
+            <calcite-segmented-control id="source-tabs" width="full">
+              <calcite-segmented-control-item value="near" checked>Near you</calcite-segmented-control-item>
+              <calcite-segmented-control-item value="favorites">Favorites</calcite-segmented-control-item>
+              <calcite-segmented-control-item value="search">Search</calcite-segmented-control-item>
+            </calcite-segmented-control>
+            <calcite-input-text id="site-query" placeholder="Site name, place, or address" icon="search" clearable label="Find a Hub site" hidden></calcite-input-text>
+          </div>
+          <calcite-list id="site-list" label="Hub sites" selection-mode="none"></calcite-list>
+          <calcite-notice id="site-notice" icon="information" scale="s"><div slot="message" id="site-message"></div></calcite-notice>
         </calcite-panel>
       </calcite-sheet>
 

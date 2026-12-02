@@ -1,28 +1,39 @@
+import "@esri/calcite-components/components/calcite-action";
 import "@esri/calcite-components/components/calcite-button";
 import "@esri/calcite-components/components/calcite-chip";
-import "@esri/calcite-components/components/calcite-chip-group";
 import "@esri/calcite-components/components/calcite-input-text";
 import "@esri/calcite-components/components/calcite-label";
 import "@esri/calcite-components/components/calcite-list";
 import "@esri/calcite-components/components/calcite-list-item";
+import "@esri/calcite-components/components/calcite-list-item-group";
 import "@esri/calcite-components/components/calcite-notice";
 import "@esri/calcite-components/components/calcite-panel";
+import "@esri/calcite-components/components/calcite-segmented-control";
+import "@esri/calcite-components/components/calcite-segmented-control-item";
 import "@esri/calcite-components/components/calcite-sheet";
 import "@esri/calcite-components/components/calcite-slider";
 import "@esri/calcite-components/components/calcite-switch";
 
 import { distanceMeters, formatDistance, type LatLon } from "../shared/geo";
+import { EVENTS_LAYER_ID, EVENTS_RADIUS, eventFeatures, searchEventsNear, type HubEvent } from "./events";
 import {
-  DEFAULT_CATALOG,
-  isOpenDataSite,
-  normalizeCatalogUrl,
-  searchHubLayers,
-  searchHubSites,
+  HUB_WIDE,
+  looksLikeUrl,
+  normalizeSiteUrl,
+  searchLayers,
+  searchSitesByName,
+  searchSitesNear,
+  siteCovers,
+  siteFromUrl,
   type HubLayer,
+  type HubSite,
 } from "./hub";
 import { LensLayer, type LayerSeed, type LensFeature } from "./layers";
+import { NEARBY_RADIUS, arrangeByCount, countNearby, eachLimited } from "./nearby";
 import { LensScene, type LensMode } from "./scene";
 import { OrientationSensor, watchLocation, type LocationFix } from "./sensors";
+import { SourceBook, describeSources, effectiveSources, type EffectiveSources } from "./sources";
+import { load, save } from "./store";
 
 /** U.S. Capitol: where the preview opens before a real location is known. */
 const PREVIEW_LOCATION: LatLon = { lat: 38.89099, lon: -77.00037 };
@@ -63,6 +74,9 @@ const STARTER_LAYERS: LayerSeed[] = [
 ];
 const STARTER_RANGE = 40_000;
 
+const LAYERS_KEY = "lens.layers";
+const EVENTS_KEY = "lens.events";
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
 
@@ -77,7 +91,24 @@ let lastFix: LocationFix | null = null;
 let queryCenter: LatLon = here;
 let layerCounter = 0;
 
+/** Layers switched on, the seeds they came from, and how many features each has drawn. */
 const active = new Map<string, LensLayer>();
+const activeSeeds = new Map<string, LayerSeed>();
+const drawn = new Map<string, number | "loading" | "failed">();
+
+const book = new SourceBook();
+/** Hub sites covering this place; null until looked up. */
+let nearSites: HubSite[] | null = null;
+let effective: EffectiveSources = { sources: [HUB_WIDE], automatic: true };
+
+/** Layers found in the current sources, and how many features each has nearby. */
+let results: HubLayer[] = [];
+const counts = new Map<string, number | null>();
+let showEmpty = false;
+
+let eventsOn = load(EVENTS_KEY, true);
+let events: HubEvent[] | "loading" | "failed" = "loading";
+
 const orientation = new OrientationSensor();
 const scene = new LensScene($<HTMLCanvasElement>("gl"), $<HTMLVideoElement>("camera"), orientation, here);
 
@@ -99,153 +130,288 @@ function updateStatus(): void {
 
 scene.onModeChange = updateStatus;
 
-// ----------------------------------------------------------------- layers
-
-async function loadLayer(layer: LensLayer): Promise<number> {
-  const features = await layer.queryAround(here);
-  // The layer may have been switched off while the request was in flight.
-  if (!active.has(layer.id)) return 0;
-  scene.setFeatures(layer.id, features);
-  updateStatus();
-  return features.length;
+/** A dismissible message above the view, for things the person should know but needn't act on. */
+function note(text: string): void {
+  $("message-text").textContent = text;
+  ($("message") as any).open = true;
 }
 
-async function activate(seed: LayerSeed, item: HTMLElement): Promise<void> {
-  const baseDescription = seed.source;
-  item.setAttribute("description", `${baseDescription} · loading…`);
+// ---------------------------------------------------------- active layers
+
+async function loadLayer(layer: LensLayer): Promise<void> {
+  try {
+    const features = await layer.queryAround(here);
+    // The layer may have been switched off while the request was in flight.
+    if (active.get(layer.id) !== layer) return;
+    scene.setFeatures(layer.id, features);
+    drawn.set(layer.id, features.length);
+  } catch (error) {
+    console.warn(`Could not load ${layer.title}`, error);
+    if (active.get(layer.id) === layer) drawn.set(layer.id, "failed");
+  }
+  updateStatus();
+  scheduleRender();
+}
+
+function rememberLayers(): void {
+  save(LAYERS_KEY, [...activeSeeds.values()]);
+}
+
+async function activate(seed: LayerSeed): Promise<void> {
   const layer = new LensLayer(seed, layerCounter++);
   active.set(seed.id, layer);
+  activeSeeds.set(seed.id, seed);
+  drawn.set(seed.id, "loading");
+  rememberLayers();
+  scheduleRender();
   try {
     await layer.load();
-    const count = await loadLayer(layer);
-    if (!active.has(seed.id)) return;
-    item.setAttribute("description", `${baseDescription} · ${count} within ${formatDistance(layer.radius)}`);
-    mapApi?.add(layer);
   } catch (error) {
-    console.warn(`Could not load ${seed.title}`, error);
-    active.delete(seed.id);
-    item.setAttribute("description", `${baseDescription} · could not be loaded`);
-    (item.querySelector("calcite-switch") as any).checked = false;
+    console.warn(`Could not open ${seed.title}`, error);
+    if (active.get(seed.id) === layer) drawn.set(seed.id, "failed");
+    scheduleRender();
+    return;
   }
+  if (active.get(seed.id) !== layer) return;
+  mapApi?.add(layer);
+  await loadLayer(layer);
 }
 
-function deactivate(seed: LayerSeed, item: HTMLElement): void {
+function deactivate(seed: LayerSeed): void {
   const layer = active.get(seed.id);
   if (layer) mapApi?.remove(layer);
   active.delete(seed.id);
+  activeSeeds.delete(seed.id);
+  drawn.delete(seed.id);
   scene.removeLayer(seed.id);
-  item.setAttribute("description", seed.source);
+  rememberLayers();
   updateStatus();
-}
-
-function renderLayerItem(list: HTMLElement, seed: LayerSeed, detail?: string): HTMLElement {
-  const item = document.createElement("calcite-list-item");
-  item.setAttribute("label", seed.title);
-  item.setAttribute("description", detail ? `${seed.source} · ${detail}` : seed.source);
-  const toggle = document.createElement("calcite-switch");
-  toggle.setAttribute("slot", "actions-end");
-  toggle.setAttribute("label", `Show ${seed.title}`);
-  (toggle as any).checked = active.has(seed.id);
-  toggle.addEventListener("calciteSwitchChange", () => {
-    if ((toggle as any).checked) void activate(seed, item);
-    else deactivate(seed, item);
-  });
-  item.append(toggle);
-  list.append(item);
-  return item;
-}
-
-function renderStarterLayers(): void {
-  const list = $("starter-list");
-  list.replaceChildren();
-  if (distanceMeters(here, PREVIEW_LOCATION) > STARTER_RANGE) return;
-  for (const seed of STARTER_LAYERS) renderLayerItem(list, seed);
+  scheduleRender();
 }
 
 async function reloadActiveLayers(): Promise<void> {
   queryCenter = here;
-  await Promise.all([...active.values()].map((layer) => loadLayer(layer).catch((e) => console.warn(e))));
+  await Promise.all([...active.values()].map((layer) => loadLayer(layer)));
+}
+
+// ----------------------------------------------------------------- events
+
+let eventsRequest: AbortController | null = null;
+
+async function loadEvents(): Promise<void> {
+  eventsRequest?.abort();
+  if (!eventsOn) {
+    scene.removeLayer(EVENTS_LAYER_ID);
+    updateStatus();
+    scheduleRender();
+    return;
+  }
+  const request = (eventsRequest = new AbortController());
+  events = "loading";
+  scheduleRender();
+  try {
+    const found = await searchEventsNear(here, request.signal);
+    if (request.signal.aborted || !eventsOn) return;
+    events = found;
+    scene.setFeatures(EVENTS_LAYER_ID, eventFeatures(found));
+  } catch (error) {
+    if (request.signal.aborted) return;
+    console.warn("Could not load events", error);
+    events = "failed";
+  }
+  updateStatus();
+  scheduleRender();
+}
+
+function describeEvents(): string {
+  if (!eventsOn) return "Public events from ArcGIS Hub";
+  if (events === "loading") return "Looking for upcoming events…";
+  if (events === "failed") return "Events could not be loaded";
+  const range = formatDistance(EVENTS_RADIUS);
+  return events.length === 0 ? `None upcoming within ${range}` : `${events.length} upcoming within ${range}`;
+}
+
+// ------------------------------------------------------------- layer list
+
+function row(label: string, description: string, checked: boolean, onToggle: (checked: boolean) => void): HTMLElement {
+  const item = document.createElement("calcite-list-item");
+  item.setAttribute("label", label);
+  item.setAttribute("description", description);
+  const toggle = document.createElement("calcite-switch") as any;
+  toggle.slot = "actions-end";
+  toggle.label = `Show ${label}`;
+  toggle.checked = checked;
+  toggle.addEventListener("calciteSwitchChange", () => onToggle(toggle.checked));
+  item.append(toggle);
+  return item;
+}
+
+function group(heading: string, rows: HTMLElement[]): HTMLElement | null {
+  if (rows.length === 0) return null;
+  const element = document.createElement("calcite-list-item-group");
+  element.setAttribute("heading", heading);
+  element.append(...rows);
+  return element;
+}
+
+function layerRow(seed: LayerSeed, description: string): HTMLElement {
+  return row(seed.title, description, active.has(seed.id), (on) => (on ? void activate(seed) : deactivate(seed)));
+}
+
+function describeActive(seed: LayerSeed): string {
+  const state = drawn.get(seed.id);
+  const radius = formatDistance(active.get(seed.id)?.radius ?? NEARBY_RADIUS);
+  if (state === "loading" || state === undefined) return `${seed.source} · loading…`;
+  if (state === "failed") return `${seed.source} · could not be loaded`;
+  return `${seed.source} · ${state} within ${radius}`;
+}
+
+function hubSeed(layer: HubLayer): LayerSeed {
+  return { id: `hub-${layer.id}`, title: layer.title, source: layer.source, url: layer.url };
+}
+
+function describeResult(layer: HubLayer): string {
+  const parts = [layer.source];
+  if (!counts.has(layer.url)) parts.push("checking what's nearby…");
+  else {
+    const count = counts.get(layer.url);
+    parts.push(count === null ? "couldn't check what's nearby" : `${count} within ${formatDistance(NEARBY_RADIUS)}`);
+  }
+  // Only worth saying where a layer came from when there is more than one place it could have.
+  if (effective.sources.length > 1 && layer.from) parts.push(`via ${layer.from}`);
+  return parts.join(" · ");
+}
+
+function renderLayers(): void {
+  const eventsRow = row("Events near you", describeEvents(), eventsOn, (on) => {
+    eventsOn = on;
+    save(EVENTS_KEY, on);
+    void loadEvents();
+  });
+
+  const showing = [...activeSeeds.values()].map((seed) => layerRow(seed, describeActive(seed)));
+  if (eventsOn) showing.unshift(eventsRow);
+
+  const inDC = distanceMeters(here, PREVIEW_LOCATION) <= STARTER_RANGE;
+  const starters = inDC ? STARTER_LAYERS.filter((seed) => !active.has(seed.id)) : [];
+
+  // Results that aren't already on, with what's actually nearby first.
+  const candidates = results.filter((layer) => !active.has(hubSeed(layer).id));
+  const pending = candidates.filter((layer) => !counts.has(layer.url));
+  const { nearby, unknown, empty } = arrangeByCount(
+    candidates.filter((layer) => counts.has(layer.url)).map((layer) => ({ item: layer, count: counts.get(layer.url)! })),
+  );
+  const found = [...nearby.map((c) => c.item), ...pending, ...unknown.map((c) => c.item)];
+  if (showEmpty) found.push(...empty.map((c) => c.item));
+
+  const groups = [
+    group("Showing now", showing),
+    group("Found near you", [
+      ...(eventsOn ? [] : [eventsRow]),
+      ...found.map((layer) => layerRow(hubSeed(layer), describeResult(layer))),
+    ]),
+    group(
+      "Starter layers for Washington, DC",
+      starters.map((seed) => layerRow(seed, seed.source)),
+    ),
+  ].filter((g): g is HTMLElement => g !== null);
+  $("layer-list").replaceChildren(...groups);
+
+  $("empty-row").hidden = empty.length === 0;
+  const range = formatDistance(NEARBY_RADIUS);
+  const toggle = $("toggle-empty") as any;
+  toggle.iconStart = showEmpty ? "chevron-up" : "chevron-down";
+  toggle.textContent = showEmpty
+    ? `Hide layers with nothing within ${range}`
+    : `Show ${empty.length} layer${empty.length === 1 ? "" : "s"} with nothing within ${range}`;
+}
+
+let renderQueued = false;
+/** Many small updates (counts arriving, layers loading) become one redraw. */
+function scheduleRender(): void {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    renderLayers();
+  });
 }
 
 // -------------------------------------------------------------- hub search
 
 let hubRequest: AbortController | null = null;
 let hubSearched = false;
-/** Which catalog layer searches run against: all of ArcGIS Hub or one site. */
-let catalog = normalizeCatalogUrl(params.get("catalog") ?? "");
-/** Until someone picks a catalog, the lens may choose the local open-data site for them. */
-let catalogChosen = params.has("catalog");
 
-function hubSeed(layer: HubLayer): LayerSeed {
-  return { id: `hub-${layer.id}`, title: layer.title, source: layer.source, url: layer.url };
-}
-
-function addCatalogChip(title: string, url: string): void {
-  const chip = document.createElement("calcite-chip") as any;
-  chip.value = url;
-  chip.label = title;
-  chip.textContent = title;
-  chip.selected = url === catalog;
-  $("catalogs").append(chip);
-}
-
-/** Offer the Hub sites that cover this place, so a search can stay within one community. */
-async function loadCatalogs(): Promise<void> {
-  let sites: Awaited<ReturnType<typeof searchHubSites>> = [];
-  try {
-    sites = await searchHubSites(here);
-  } catch (error) {
-    console.warn("Could not list nearby Hub sites", error);
-  }
-  // A local open-data portal gives far better results than every layer on Hub.
-  if (!catalogChosen) catalog = sites.find(isOpenDataSite)?.url ?? DEFAULT_CATALOG;
-
-  $("catalogs").replaceChildren();
-  addCatalogChip("All of ArcGIS Hub", DEFAULT_CATALOG);
-  if (catalog !== DEFAULT_CATALOG && !sites.some((site) => site.url === catalog)) {
-    addCatalogChip(new URL(catalog).host, catalog);
-  }
-  for (const site of sites) addCatalogChip(site.title, site.url);
+function hubNotice(text: string | null, kind: "brand" | "danger" = "brand"): void {
+  const notice = $("hub-notice") as any;
+  notice.kind = kind;
+  notice.open = text !== null && text !== "";
+  if (text) $("hub-message").textContent = text;
 }
 
 async function searchHub(): Promise<void> {
+  hubSearched = true;
   hubRequest?.abort();
   const request = (hubRequest = new AbortController());
-  if (!hubSearched) {
-    hubSearched = true;
-    await loadCatalogs();
-    if (request.signal.aborted) return;
-  }
-  const list = $("hub-list");
-  const notice = $("hub-notice") as any;
-  const message = $("hub-message");
-  const host = new URL(catalog).host;
-
-  notice.kind = "brand";
-  notice.open = true;
-  message.textContent = `Searching ${host}…`;
+  const list = $("layer-list");
   list.setAttribute("aria-busy", "true");
+
   try {
-    const layers = await searchHubLayers({
+    if (nearSites === null) {
+      $("sources-summary").textContent = "Finding Hub sites near you…";
+      let sites: HubSite[] = [];
+      try {
+        sites = await searchSitesNear(here, request.signal);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        console.warn("Could not list nearby Hub sites", error);
+      }
+      if (request.signal.aborted) return;
+      nearSites = sites;
+      if (($("sources-sheet") as any).open) renderSites();
+    }
+    effective = effectiveSources(book.listSelected(), nearSites, here);
+    $("sources-summary").textContent = describeSources(effective);
+    hubNotice(`Searching ${effective.sources.map((s) => s.title).join(", ")}…`);
+
+    const { layers, failed } = await searchLayers({
       center: here,
+      sources: effective.sources,
       query: ($("layer-query") as any).value ?? "",
-      catalog,
       signal: request.signal,
     });
-    list.replaceChildren();
-    for (const layer of layers) {
-      const updated = layer.modified ? `updated ${new Date(layer.modified).toLocaleDateString()}` : undefined;
-      renderLayerItem(list, hubSeed(layer), updated);
+    if (request.signal.aborted) return;
+    results = layers;
+    counts.clear();
+    showEmpty = false;
+    renderLayers();
+
+    const unreachable = failed.length ? `Couldn't reach ${failed.map((s) => s.title).join(", ")}.` : "";
+    const kind = failed.length ? "danger" : "brand";
+    if (layers.length === 0) {
+      hubNotice(`No layers found here. Try another topic or add a source. ${unreachable}`.trim(), kind);
+      return;
     }
-    notice.open = layers.length === 0;
-    message.textContent = "No local layers found here. Try another topic or another catalog.";
+
+    // Ask each layer how much it has nearby, so empty ones can step aside.
+    hubNotice(`Checking ${layers.length} layers for what's within ${formatDistance(NEARBY_RADIUS)}…`);
+    await eachLimited(layers, 6, async (layer) => {
+      if (request.signal.aborted) return;
+      const count = await countNearby(layer.url, here, NEARBY_RADIUS, request.signal);
+      if (request.signal.aborted) return;
+      counts.set(layer.url, count);
+      scheduleRender();
+    });
+    if (request.signal.aborted) return;
+    const anyNearby = layers.some((layer) => (counts.get(layer.url) ?? 0) > 0);
+    const nothing = anyNearby ? "" : "None of these layers has anything this close to you.";
+    hubNotice(`${nothing} ${unreachable}`.trim(), kind);
   } catch (error) {
-    if ((error as Error).name === "AbortError") return;
-    list.replaceChildren();
-    notice.kind = "danger";
-    message.textContent = `Could not search ${host}. Check your connection or try another catalog.`;
+    if (request.signal.aborted) return;
+    console.warn("Hub search failed", error);
+    hubNotice("Could not search ArcGIS Hub. Check your connection and try again.", "danger");
   } finally {
-    list.removeAttribute("aria-busy");
+    if (hubRequest === request) list.removeAttribute("aria-busy");
   }
 }
 
@@ -253,6 +419,138 @@ let searchTimer = 0;
 function scheduleSearch(): void {
   clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => void searchHub(), 400);
+}
+
+// ----------------------------------------------------------------- sources
+
+type SourceTab = "near" | "favorites" | "search";
+let sourceTab: SourceTab = "near";
+let siteResults: HubSite[] = [];
+let siteSearchState: "idle" | "searching" | "none" | "failed" = "idle";
+let sourcesChanged = false;
+
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+
+function describeSite(site: HubSite, inUse: boolean): string {
+  const parts: string[] = [];
+  if (site.url === HUB_WIDE.url) parts.push("Every public Hub catalog");
+  else if (site.org) parts.push(site.org);
+  if (site.views > 0) parts.push(`${compact.format(site.views)} views`);
+  if (site.bounds && !siteCovers(site, here)) parts.push("doesn't cover this place");
+  else if (inUse && effective.automatic) parts.push("in use until you choose");
+  return parts.join(" · ");
+}
+
+/** The first explicit choice replaces the automatic one, so keep what was automatic. */
+function adoptAutomaticSources(): void {
+  if (!effective.automatic) return;
+  for (const site of effective.sources) book.setSelected(site, true);
+}
+
+function sourcesEdited(): void {
+  sourcesChanged = true;
+  effective = effectiveSources(book.listSelected(), nearSites ?? [], here);
+  $("sources-summary").textContent = describeSources(effective);
+  renderSites();
+}
+
+function siteRow(site: HubSite): HTMLElement {
+  const inUse = effective.sources.some((s) => s.url === site.url);
+  const item = document.createElement("calcite-list-item");
+  item.setAttribute("label", site.title);
+  item.setAttribute("description", describeSite(site, inUse));
+
+  if (site.url !== HUB_WIDE.url) {
+    const favorite = book.isFavorite(site.url);
+    const star = document.createElement("calcite-action") as any;
+    star.slot = "actions-end";
+    star.icon = "star";
+    star.active = favorite;
+    if (favorite) star.style.setProperty("--calcite-action-text-color-press", "var(--calcite-color-status-warning)");
+    star.text = favorite ? `Remove ${site.title} from favorites` : `Add ${site.title} to favorites`;
+    star.addEventListener("click", () => {
+      adoptAutomaticSources();
+      book.setFavorite(site, !favorite);
+      sourcesEdited();
+    });
+    item.append(star);
+  }
+
+  const toggle = document.createElement("calcite-switch") as any;
+  toggle.slot = "actions-end";
+  toggle.label = `Look in ${site.title}`;
+  toggle.checked = inUse || book.isSelected(site.url);
+  toggle.addEventListener("calciteSwitchChange", () => {
+    const on = toggle.checked;
+    adoptAutomaticSources();
+    book.setSelected(site, on);
+    sourcesEdited();
+  });
+  item.append(toggle);
+  return item;
+}
+
+function renderSites(): void {
+  let sites: HubSite[] = [];
+  let message: string | null = null;
+
+  if (sourceTab === "near") {
+    sites = [...(nearSites ?? []), HUB_WIDE];
+    if (nearSites === null) message = "Finding Hub sites near you…";
+    else if (nearSites.length === 0) message = "No Hub site lists this place in its area. Search for one by name, or look in all of ArcGIS Hub.";
+  } else if (sourceTab === "favorites") {
+    sites = book.listFavorites();
+    if (sites.length === 0) message = "Star a site to keep it here. Favorites stay switched on wherever they have data.";
+  } else {
+    sites = siteResults;
+    message = {
+      idle: sites.length ? null : "Search by a site's name or place, or paste its address, like opendata.dc.gov.",
+      searching: "Searching…",
+      none: "No Hub site matches that.",
+      failed: "Could not search ArcGIS Hub. Check your connection and try again.",
+    }[siteSearchState];
+  }
+
+  $("site-query").hidden = sourceTab !== "search";
+  $("site-list").replaceChildren(...sites.map(siteRow));
+  const notice = $("site-notice") as any;
+  notice.kind = siteSearchState === "failed" && sourceTab === "search" ? "danger" : "brand";
+  notice.open = message !== null;
+  if (message !== null) $("site-message").textContent = message;
+}
+
+let siteRequest: AbortController | null = null;
+let siteTimer = 0;
+
+async function searchSites(): Promise<void> {
+  siteRequest?.abort();
+  const request = (siteRequest = new AbortController());
+  const text = String(($("site-query") as any).value ?? "").trim();
+  siteResults = [];
+  if (!text) {
+    siteSearchState = "idle";
+    renderSites();
+    return;
+  }
+  siteSearchState = "searching";
+  renderSites();
+  try {
+    let found: HubSite[];
+    if (looksLikeUrl(text)) {
+      const site = await siteFromUrl(text, request.signal);
+      found = site ? [site] : [];
+    } else {
+      found = await searchSitesByName(text, request.signal);
+    }
+    if (request.signal.aborted) return;
+    siteResults = found;
+    siteSearchState = found.length ? "idle" : "none";
+  } catch (error) {
+    if (request.signal.aborted) return;
+    console.warn("Site search failed", error);
+    siteSearchState = "failed";
+  }
+  renderSites();
 }
 
 // --------------------------------------------------------------------- map
@@ -307,6 +605,18 @@ async function ensureMap(): Promise<void> {
 
 // ---------------------------------------------------------------- location
 
+/** Everything that depends on where "here" is gets looked up again. */
+function placeChanged(): void {
+  hubRequest?.abort();
+  nearSites = null;
+  results = [];
+  counts.clear();
+  if (hubSearched) void searchHub();
+  void loadEvents();
+  void reloadActiveLayers();
+  scheduleRender();
+}
+
 function onFix(fix: LocationFix): void {
   lastFix = fix;
   here = fix;
@@ -314,26 +624,14 @@ function onFix(fix: LocationFix): void {
     // First real fix: everything so far was placed around the preview location.
     hasRealFix = true;
     scene.setOrigin(fix);
-    renderStarterLayers();
-    if (hubSearched) {
-      // Somewhere new: look again for the communities and layers that cover it.
-      hubSearched = false;
-      void searchHub();
-    }
-    void reloadActiveLayers();
+    placeChanged();
   } else {
     scene.setViewer(fix);
-    const smallestRadius = Math.min(250, ...[...active.values()].map((layer) => layer.radius));
+    const smallestRadius = Math.min(NEARBY_RADIUS, ...[...active.values()].map((layer) => layer.radius));
     if (distanceMeters(fix, queryCenter) > smallestRadius * 0.5) void reloadActiveLayers();
   }
   mapApi?.moveTo(fix);
   updateStatus();
-}
-
-/** A dismissible message above the view, for things the person should know but needn't act on. */
-function note(text: string): void {
-  $("message-text").textContent = text;
-  ($("message") as any).open = true;
 }
 
 async function start(): Promise<void> {
@@ -365,59 +663,93 @@ async function start(): Promise<void> {
 
 async function showFeature(feature: LensFeature): Promise<void> {
   const layer = active.get(feature.layerId);
-  if (!layer) return;
+  if (!layer && !feature.details) return;
   const panel = $("feature-panel");
   const list = $("feature-list");
+  const origin = feature.subtitle ?? (layer ? `${layer.title} · ${layer.source}` : "");
+  const away = `${formatDistance(distanceMeters(feature.position, here))} away`;
   panel.setAttribute("heading", feature.label);
-  panel.setAttribute("description", `${layer.title} · ${layer.source} · ${formatDistance(distanceMeters(feature.position, here))} away`);
+  panel.setAttribute("description", origin ? `${origin} · ${away}` : away);
   list.replaceChildren();
-  list.setAttribute("aria-busy", "true");
   ($("feature-sheet") as any).open = true;
-  try {
-    for (const { name, value } of await layer.attributesFor(feature.objectId)) {
-      const item = document.createElement("calcite-list-item");
-      item.setAttribute("label", value);
-      item.setAttribute("description", name);
-      list.append(item);
+
+  let details = feature.details;
+  if (!details && layer) {
+    list.setAttribute("aria-busy", "true");
+    try {
+      details = await layer.attributesFor(feature.objectId);
+    } catch (error) {
+      console.warn("Could not load attributes", error);
+    } finally {
+      list.removeAttribute("aria-busy");
     }
-  } catch (error) {
-    console.warn("Could not load attributes", error);
-  } finally {
-    list.removeAttribute("aria-busy");
+  }
+  for (const { name, value } of details ?? []) {
+    const item = document.createElement("calcite-list-item");
+    item.setAttribute("label", value);
+    item.setAttribute("description", name);
+    list.append(item);
   }
 }
 
 // ------------------------------------------------------------------ wiring
 
-function bindSheet(sheetId: string, panelId: string, openerId?: string, onOpen?: () => void): void {
-  const sheet = $(sheetId) as any;
-  $(panelId).addEventListener("calcitePanelClose", () => {
-    sheet.open = false;
-    ($(panelId) as any).closed = false;
-  });
-  if (openerId) {
-    $(openerId).addEventListener("click", () => {
-      sheet.open = true;
-      onOpen?.();
-    });
-  }
+function setOpen(sheetId: string, open: boolean): void {
+  ($(sheetId) as any).open = open;
 }
 
-bindSheet("layers-sheet", "layers-panel", "open-layers", () => !hubSearched && void searchHub());
-bindSheet("map-sheet", "map-panel", "open-map", () => void ensureMap());
-bindSheet("align-sheet", "align-panel", "open-align");
+function bindSheet(sheetId: string, panelId: string, onClose?: () => void): void {
+  $(panelId).addEventListener("calcitePanelClose", () => {
+    setOpen(sheetId, false);
+    ($(panelId) as any).closed = false;
+    onClose?.();
+  });
+}
+
+function openLayers(): void {
+  setOpen("layers-sheet", true);
+  renderLayers();
+  if (!hubSearched) void searchHub();
+}
+
+bindSheet("layers-sheet", "layers-panel");
+bindSheet("map-sheet", "map-panel");
+bindSheet("align-sheet", "align-panel");
 bindSheet("feature-sheet", "feature-panel");
+// Closing Sources returns to the layers, searched afresh if the sources changed.
+bindSheet("sources-sheet", "sources-panel", () => {
+  setOpen("layers-sheet", true);
+  if (sourcesChanged) void searchHub();
+  sourcesChanged = false;
+});
+
+$("open-layers").addEventListener("click", openLayers);
+$("open-map").addEventListener("click", () => {
+  setOpen("map-sheet", true);
+  void ensureMap();
+});
+$("open-align").addEventListener("click", () => setOpen("align-sheet", true));
+$("open-sources").addEventListener("click", () => {
+  setOpen("layers-sheet", false);
+  setOpen("sources-sheet", true);
+  renderSites();
+});
 
 $("start").addEventListener("click", () => void start());
 $("explore").addEventListener("click", () => ($("welcome").hidden = true));
 $("stop").addEventListener("click", () => scene.stopWindow());
 $("layer-query").addEventListener("calciteInputTextInput", scheduleSearch);
-$("catalogs").addEventListener("calciteChipGroupSelect", (event) => {
-  const selected = (event.target as any).selectedItems?.[0];
-  if (!selected) return;
-  catalog = selected.value;
-  catalogChosen = true;
-  void searchHub();
+$("toggle-empty").addEventListener("click", () => {
+  showEmpty = !showEmpty;
+  renderLayers();
+});
+$("source-tabs").addEventListener("calciteSegmentedControlChange", (event) => {
+  sourceTab = (event.target as any).value as SourceTab;
+  renderSites();
+});
+$("site-query").addEventListener("calciteInputTextInput", () => {
+  clearTimeout(siteTimer);
+  siteTimer = window.setTimeout(() => void searchSites(), 400);
 });
 $("trim").addEventListener("calciteSliderInput", (event) => {
   scene.headingTrim = Number((event.target as any).value);
@@ -443,15 +775,24 @@ $("overlay").addEventListener("beforexrselect", (event) => {
   if (event.target !== $("overlay")) event.preventDefault();
 });
 
-renderStarterLayers();
-updateStatus();
+// --------------------------------------------------------------- start-up
 
-// Open with street trees showing, so the first screen is never empty.
-const firstSwitch = $("starter-list").querySelector("calcite-switch") as any;
-if (firstSwitch) {
-  firstSwitch.checked = true;
-  void activate(STARTER_LAYERS[0], firstSwitch.closest("calcite-list-item"));
+// A site named in the address joins the sources, e.g. ?catalog=opendata.dc.gov
+if (params.has("catalog")) {
+  const url = normalizeSiteUrl(params.get("catalog")!);
+  if (url !== HUB_WIDE.url && !book.isSelected(url)) {
+    book.setSelected({ url, title: new URL(url).host, org: "", views: 0, bounds: null }, true);
+  }
 }
 
+// Bring back the layers that were on last time. On a first visit in DC, open
+// with street trees so the first screen is never empty.
+const remembered = load<LayerSeed[] | null>(LAYERS_KEY, null);
+const opening = remembered ?? (distanceMeters(here, PREVIEW_LOCATION) <= STARTER_RANGE ? [STARTER_LAYERS[0]] : []);
+for (const seed of opening) void activate(seed);
+
+void loadEvents();
+updateStatus();
+
 // Handle for automated checks.
-(window as any).lens = { scene, active };
+(window as any).lens = { scene, active, book };

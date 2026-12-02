@@ -30,6 +30,12 @@ export interface LensFeature {
   /** Vertices for lines and polygon outlines. */
   paths: LatLon[][];
   color: string;
+  /** Marker style; pins unless stated. */
+  shape?: "pin" | "event";
+  /** Shown under the name when the feature is opened, in place of its layer's name. */
+  subtitle?: string;
+  /** Facts to show when opened. Features without these fetch their attributes from the layer. */
+  details?: Array<{ name: string; value: string }>;
 }
 
 export interface LayerSeed {

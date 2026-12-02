@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => ({
   server: mode === "phone" ? { host: true } : {},
   build: {
     target: "es2022",
+    // Calcite's colours use light-dark(). Lowering it for older browsers
+    // leaves every surface transparent, so only target browsers that have it.
+    cssTarget: ["chrome123", "safari17.5", "firefox120"],
     rollupOptions: {
       input: {
         home: resolve(import.meta.dirname, "index.html"),
