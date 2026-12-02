@@ -1,0 +1,42 @@
+@import "../shared/styles.css";
+@import "@arcgis/core/assets/esri/themes/light/main.css";
+
+/* Preview mode has no camera behind it, so give the scene a sky. */
+canvas.preview {
+  background: linear-gradient(#8fb8de 0%, #dbe9f4 52%, #b9c4b4 52%, #8d9a86 100%);
+}
+
+.sheet-body {
+  padding: 0.75rem 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.sheet-body p {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#map-host {
+  height: 100%;
+  min-height: 18rem;
+}
+
+#map-host arcgis-map {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+calcite-panel calcite-notice {
+  margin: 0.75rem 1rem;
+}
+
+#message {
+  align-self: center;
+  max-width: 26rem;
+}

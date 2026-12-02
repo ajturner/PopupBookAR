@@ -1,0 +1,29 @@
+{
+  "name": "popupbookar-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:phone": "vite --mode phone",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e": "node e2e/smoke.mjs"
+  },
+  "dependencies": {
+    "@arcgis/core": "^5.2.11",
+    "@arcgis/map-components": "^5.2.11",
+    "@esri/calcite-components": "^5.2.2",
+    "js-aruco2": "^2.0.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
