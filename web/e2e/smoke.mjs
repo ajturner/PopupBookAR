@@ -125,6 +125,8 @@ async function testLens(browser) {
     const attributes = await page.locator("#feature-list calcite-list-item").count();
     check("lens: shows a tapped feature's attributes", attributes > 0, `${attributes} attributes`);
     await page.evaluate(() => (document.querySelector("#feature-sheet").open = false));
+    // Let the sheet finish closing: opening another mid-transition confuses focus handling.
+    await page.waitForTimeout(800);
   }
 
   const descriptions = () =>
@@ -173,7 +175,9 @@ async function testLens(browser) {
   await page.waitForFunction(() => document.querySelectorAll("#site-list calcite-list-item").length > 1, null, { timeout: 30_000 }).catch(() => {});
   const sites = await page.evaluate(() => [...document.querySelectorAll("#site-list calcite-list-item")].map((item) => item.getAttribute("label")));
   check("lens: lists Hub sites covering the location", sites.length > 1, sites.slice(0, 3).join(", "));
-  await page.locator("#site-list calcite-list-item calcite-action").first().click();
+  // The sheet is still sliding up; a click aimed at where the star was a moment ago misses it.
+  await page.waitForTimeout(800);
+  await page.locator("#site-list .favorite-toggle").first().click();
   await page.waitForTimeout(300);
   const favorites = await page.evaluate(() => window.lens.book.listFavorites().map((site) => site.title));
   check("lens: stars a site as a favourite", favorites.length === 1, favorites.join(", "));

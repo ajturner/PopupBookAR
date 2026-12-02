@@ -490,6 +490,7 @@ function siteRow(site: HubSite): HTMLElement {
     const favorite = book.isFavorite(site.url);
     const star = document.createElement("calcite-action") as any;
     star.slot = "actions-end";
+    star.className = "favorite-toggle";
     star.icon = "star";
     star.active = favorite;
     if (favorite) star.style.setProperty("--calcite-action-text-color-press", "var(--calcite-color-status-warning)");
