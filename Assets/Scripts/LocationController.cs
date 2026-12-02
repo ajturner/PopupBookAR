@@ -1,48 +1,79 @@
 using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.Events;
 
+/// <summary>
+/// Tracks the device's location and compass heading, and converts WGS84
+/// coordinates into AR session space aligned to true north.
+/// </summary>
 public class LocationController : MonoBehaviour
 {
     [SerializeField]
     private Text statusText;
 
-    public Vector2 viewerLocation = new Vector2(38.89099f,-77.00037f);
+    [Tooltip("Fallback location (latitude, longitude) used when location services are unavailable.")]
+    public Vector2 viewerLocation = new Vector2(38.89099f, -77.00037f);
     public UnityEvent locationUpdated;
 
     [SerializeField]
     private Button m_updateLocationButton;
 
-    // Start is called before the first frame update
+    // Geographic origin of the current fix, kept in double precision.
+    public double Latitude { get; private set; }
+    public double Longitude { get; private set; }
+
+    // Where the camera was in AR session space when the fix was taken, and the
+    // rotation that turns (east, up, north) metres into session space.
+    private Vector3 m_originPosition = Vector3.zero;
+    private Quaternion m_northRotation = Quaternion.identity;
+    private bool m_updating;
+
+    void Awake()
+    {
+        if (locationUpdated == null) locationUpdated = new UnityEvent();
+        Latitude = viewerLocation.x;
+        Longitude = viewerLocation.y;
+    }
+
     void Start()
     {
-        StartCoroutine(UpdateLocation());
-        m_updateLocationButton.onClick.AddListener(RequestUpdate);
+        if (m_updateLocationButton != null) m_updateLocationButton.onClick.AddListener(RequestUpdate);
+        RequestUpdate();
     }
-    private void RequestUpdate() => StartCoroutine(UpdateLocation());
 
-    // Get Location updates from Device
-    IEnumerator UpdateLocation() {
-        if (locationUpdated == null)
-            locationUpdated = new UnityEvent();
-        
-        // First, check if user has location service enabled
-        if (!Input.location.isEnabledByUser) {
-            
-            print("Location: Not Enabled");
-            // Debugging - used a fix location  
-            
-            BroadcastLocation();
+    private void RequestUpdate()
+    {
+        if (!m_updating) StartCoroutine(UpdateLocation());
+    }
+
+    /// <summary>Convert a WGS84 coordinate to a position in AR session space.</summary>
+    public Vector3 GeoToWorld(double latitude, double longitude, float altitude = 0)
+    {
+        Vector2 en = GeoMath.EastNorth(latitude, longitude, Latitude, Longitude);
+        Vector3 offset = m_northRotation * new Vector3(en.x, 0, en.y);
+        return new Vector3(m_originPosition.x + offset.x, altitude, m_originPosition.z + offset.z);
+    }
+
+    IEnumerator UpdateLocation()
+    {
+        m_updating = true;
+
+        if (!Input.location.isEnabledByUser)
+        {
+            // No location permission (or running in the editor): use the fallback location.
+            Latitude = viewerLocation.x;
+            Longitude = viewerLocation.y;
+            CaptureOrigin(0, false);
+            Broadcast("Location: services disabled, using fallback " + Latitude + ", " + Longitude);
+            m_updating = false;
             yield break;
         }
-            
 
-        // Start service before querying location
-        Input.location.Start();
+        // The compass only reports true heading while location services are running.
+        Input.compass.enabled = true;
+        Input.location.Start(1f, 1f);
 
-        // Wait until service initializes
         int maxWait = 20;
         while (Input.location.status == LocationServiceStatus.Initializing && maxWait > 0)
         {
@@ -50,36 +81,57 @@ public class LocationController : MonoBehaviour
             maxWait--;
         }
 
-        // Service didn't initialize in 20 seconds
-        if (maxWait < 1)
+        if (Input.location.status != LocationServiceStatus.Running)
         {
-            print("Location: Timed out");
+            SetStatus(maxWait < 1 ? "Location: timed out" : "Location: unable to determine device location");
+            Input.location.Stop();
+            m_updating = false;
             yield break;
         }
 
-        // Connection has failed
-        if (Input.location.status == LocationServiceStatus.Failed)
-        {
-            print("Location: Unable to determine device location");
-            yield break;
-        }
-        else
-        {
-            // Access granted and location value could be retrieved
-            viewerLocation = new Vector2(Input.location.lastData.latitude, Input.location.lastData.longitude);
-            
-            BroadcastLocation();
-        }
-        // Stop service if there is no need to query location updates continuously
+        // Give the compass a moment to settle before reading the heading.
+        yield return new WaitForSeconds(0.5f);
+
+        LocationInfo fix = Input.location.lastData;
+        Latitude = fix.latitude;
+        Longitude = fix.longitude;
+        float heading = Input.compass.trueHeading;
+        CaptureOrigin(heading, true);
+
+        Broadcast("Location: " + fix.latitude + " " + fix.longitude
+            + " (±" + fix.horizontalAccuracy + " m) heading " + heading.ToString("F0") + "°");
+
         Input.location.Stop();
+        m_updating = false;
     }
 
-    void BroadcastLocation() {
-        string locationText = "Location: " + Input.location.lastData.latitude + " " + Input.location.lastData.longitude + " (" + Input.location.lastData.altitude + " " + Input.location.lastData.horizontalAccuracy + ") -> " + Input.compass.trueHeading + " @ " + Input.location.lastData.timestamp;
-        print(locationText);
+    // Record the camera pose for this fix so later coordinates are placed relative to it.
+    private void CaptureOrigin(float trueHeading, bool hasHeading)
+    {
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            m_originPosition = Vector3.zero;
+            m_northRotation = Quaternion.identity;
+            return;
+        }
 
-        statusText.text = locationText;
+        m_originPosition = cam.transform.position;
+        // The camera currently faces `trueHeading` degrees clockwise from north, so
+        // north in session space is the camera's yaw rotated back by that heading.
+        float cameraYaw = cam.transform.eulerAngles.y;
+        m_northRotation = hasHeading ? Quaternion.Euler(0, cameraYaw - trueHeading, 0) : Quaternion.identity;
+    }
+
+    private void Broadcast(string status)
+    {
+        SetStatus(status);
         locationUpdated.Invoke();
     }
 
+    private void SetStatus(string status)
+    {
+        Debug.Log(status);
+        if (statusText != null) statusText.text = status;
+    }
 }

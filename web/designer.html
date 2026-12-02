@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Community Designer · PopupBookAR</title>
+    <link rel="stylesheet" href="./src/designer/designer.css" />
+  </head>
+  <body>
+    <div class="stage" id="stage">
+      <video id="camera" playsinline muted hidden></video>
+      <canvas id="gl"></canvas>
+    </div>
+
+    <div class="overlay">
+      <div class="status-row">
+        <calcite-button href="./index.html" icon-start="chevron-left" kind="neutral" scale="s" round>Home</calcite-button>
+        <span class="spacer"></span>
+        <calcite-chip id="status-source" scale="s" icon="view-visible" label="Picture source">Demo table</calcite-chip>
+        <calcite-chip id="status-cards" scale="s" icon="credit-card" label="Cards in view">0 cards</calcite-chip>
+      </div>
+
+      <section class="card" id="welcome">
+        <h1>Community Designer</h1>
+        <p>
+          Design a neighbourhood park with cards. Each card adds something to the park and costs part of the budget.
+          Cards placed side by side can help or hinder each other.
+        </p>
+        <p class="muted" id="welcome-note">Print the deck and use your camera, or try it now on a virtual table.</p>
+        <div class="actions">
+          <calcite-button id="use-demo" icon-start="apps">Try the demo table</calcite-button>
+          <calcite-button id="use-camera" icon-start="camera" appearance="outline">Use my camera</calcite-button>
+          <calcite-button href="./cards.html" icon-start="print" appearance="transparent">Print cards</calcite-button>
+        </div>
+      </section>
+
+      <section class="hud" id="hud" aria-live="polite">
+        <div class="hud-top">
+          <div class="score"><span id="score">0</span><small>of 100</small></div>
+          <div class="budget">
+            <div class="budget-line"><strong id="spent">$0</strong> <span id="budget-of">of $500k</span></div>
+            <calcite-progress id="budget-meter" label="Share of budget spent" type="determinate" value="0"></calcite-progress>
+          </div>
+          <calcite-button id="toggle-details" icon-start="chevron-up" kind="neutral" appearance="transparent" scale="s" label="Show details"></calcite-button>
+        </div>
+        <div id="details" hidden>
+          <div id="indicators" class="indicators"></div>
+          <ul id="notes" class="notes"></ul>
+          <div class="toolbar">
+            <calcite-button id="save" icon-start="save" scale="s">Save design</calcite-button>
+            <calcite-button id="switch" icon-start="camera" scale="s" appearance="outline">Use camera</calcite-button>
+            <calcite-button href="./cards.html" icon-start="print" scale="s" appearance="outline">Print cards</calcite-button>
+          </div>
+          <p class="muted" id="hud-hint"></p>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./src/designer/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>World Lens · PopupBookAR</title>
+    <link rel="stylesheet" href="./src/lens/lens.css" />
+  </head>
+  <body>
+    <div class="stage">
+      <video id="camera" playsinline muted hidden></video>
+      <canvas id="gl" class="preview"></canvas>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="status-row">
+        <calcite-button id="home" href="./index.html" icon-start="chevron-left" appearance="solid" kind="neutral" scale="s" round>Home</calcite-button>
+        <span class="spacer"></span>
+        <calcite-chip id="status-mode" scale="s" icon="view-visible" label="View mode">Preview</calcite-chip>
+        <calcite-chip id="status-location" scale="s" icon="gps-on" label="Location">Locating…</calcite-chip>
+        <calcite-chip id="status-count" scale="s" icon="pin" label="Features shown">0 features</calcite-chip>
+      </div>
+
+      <calcite-notice id="message" icon="information" closable scale="s"><div slot="message" id="message-text"></div></calcite-notice>
+
+      <section class="card" id="welcome">
+        <h1>World Lens</h1>
+        <p>
+          See public data about the place you're standing in. Layers are found through ArcGIS Hub for your location
+          and drawn where they are in the world.
+        </p>
+        <p class="muted">
+          You're looking at a preview around the U.S. Capitol. Drag to look around, or start the camera to use your
+          own location.
+        </p>
+        <div class="actions">
+          <calcite-button id="start" icon-start="camera">Start camera</calcite-button>
+          <calcite-button id="explore" appearance="outline">Keep previewing</calcite-button>
+        </div>
+      </section>
+
+      <div class="toolbar">
+        <calcite-button id="open-layers" icon-start="layers" kind="neutral" round>Layers</calcite-button>
+        <calcite-button id="open-map" icon-start="map" kind="neutral" round>Map</calcite-button>
+        <calcite-button id="open-align" icon-start="compass" kind="neutral" round>Align</calcite-button>
+        <calcite-button id="stop" icon-start="x" kind="neutral" round hidden>Stop camera</calcite-button>
+      </div>
+
+      <calcite-sheet id="layers-sheet" label="Layers" position="block-end" height="l">
+        <calcite-panel heading="Layers near you" description="Found through ArcGIS Hub" closable id="layers-panel">
+          <div class="sheet-body">
+            <calcite-input-text id="layer-query" placeholder="Filter by topic, e.g. trees" icon="search" clearable label="Filter layers by topic"></calcite-input-text>
+            <calcite-label scale="s">
+              Search the catalog of
+              <calcite-chip-group id="catalogs" label="Catalog to search" selection-mode="single-persist" scale="s"></calcite-chip-group>
+            </calcite-label>
+          </div>
+          <calcite-list id="starter-list" label="Starter layers" selection-mode="none"></calcite-list>
+          <calcite-list id="hub-list" label="Layers from ArcGIS Hub" selection-mode="none"></calcite-list>
+          <calcite-notice id="hub-notice" open icon="information" scale="s"><div slot="message" id="hub-message">Searching ArcGIS Hub…</div></calcite-notice>
+        </calcite-panel>
+      </calcite-sheet>
+
+      <calcite-sheet id="map-sheet" label="Map" position="block-end" height="l">
+        <calcite-panel heading="Where you are" description="The same layers, on a map" closable id="map-panel">
+          <div id="map-host"></div>
+        </calcite-panel>
+      </calcite-sheet>
+
+      <calcite-sheet id="align-sheet" label="Align" position="block-end" height="s">
+        <calcite-panel heading="Line up with the world" closable id="align-panel">
+          <div class="sheet-body">
+            <p class="muted">
+              Compasses drift near buildings and metal. If markers sit to one side of the real thing, rotate them
+              into place.
+            </p>
+            <calcite-label>
+              Rotate markers
+              <calcite-slider id="trim" min="-45" max="45" step="1" value="0" label-handles ticks="15"></calcite-slider>
+            </calcite-label>
+            <div class="actions">
+              <calcite-button id="realign" icon-start="gps-on" appearance="outline">Re-anchor here</calcite-button>
+            </div>
+          </div>
+        </calcite-panel>
+      </calcite-sheet>
+
+      <calcite-sheet id="feature-sheet" label="Feature details" position="block-end" height="m">
+        <calcite-panel heading="Feature" closable id="feature-panel">
+          <calcite-list id="feature-list" label="Attributes" selection-mode="none"></calcite-list>
+        </calcite-panel>
+      </calcite-sheet>
+    </div>
+
+    <script type="module" src="./src/lens/main.ts"></script>
+  </body>
+</html>

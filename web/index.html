@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>PopupBookAR</title>
+    <link rel="stylesheet" href="./src/home.css" />
+  </head>
+  <body>
+    <main class="home">
+      <header>
+        <h1>PopupBookAR</h1>
+        <p>Augmented reality for understanding and shaping the places we share.</p>
+      </header>
+      <a class="choice" href="./lens.html">
+        <calcite-icon icon="globe" scale="l"></calcite-icon>
+        <span>
+          <strong>World Lens</strong>
+          See trees, permits, crashes and other public data where they are around you, found through ArcGIS Hub.
+        </span>
+      </a>
+      <a class="choice" href="./designer.html">
+        <calcite-icon icon="apps" scale="l"></calcite-icon>
+        <span>
+          <strong>Community Designer</strong>
+          Lay out a neighbourhood park with cards on a table and watch the budget and benefits change.
+        </span>
+      </a>
+      <p class="muted">Web prototype. World Lens AR needs Chrome on an ARCore-capable Android phone; other devices use a camera or preview mode.</p>
+    </main>
+    <script type="module" src="./src/home.ts"></script>
+  </body>
+</html>

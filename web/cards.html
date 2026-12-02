@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Printable cards · PopupBookAR</title>
+    <link rel="stylesheet" href="./src/cards/cards.css" />
+  </head>
+  <body>
+    <header class="intro">
+      <h1>Community Designer cards</h1>
+      <p>
+        Print at 100% scale (no "fit to page") on white card stock and cut along the grey lines. Each card should
+        measure 63 × 88 mm. Matte paper tracks better than glossy.
+      </p>
+      <p>
+        <calcite-button id="print" icon-start="print">Print the deck</calcite-button>
+        <calcite-button href="./designer.html" appearance="outline" icon-start="chevron-left">Back to the designer</calcite-button>
+      </p>
+    </header>
+    <main id="deck" class="deck"></main>
+    <script type="module" src="./src/cards/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,57 @@
+@import "../shared/styles.css";
+
+body {
+  height: auto;
+  background: var(--calcite-color-foreground-2);
+}
+
+.intro {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 0.5rem;
+}
+
+.intro h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.5rem;
+}
+
+.intro p {
+  line-height: 1.5;
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.deck {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4mm;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.deck canvas {
+  width: 63mm;
+  height: 88mm;
+  background: white;
+  break-inside: avoid;
+}
+
+@page {
+  margin: 10mm;
+}
+
+@media print {
+  body {
+    background: white;
+  }
+  .intro {
+    display: none;
+  }
+  .deck {
+    padding: 0;
+    gap: 3mm;
+    justify-content: flex-start;
+  }
+}
