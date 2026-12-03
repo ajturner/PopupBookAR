@@ -36,7 +36,8 @@ calcite-panel calcite-notice {
   margin: 0.75rem 1rem;
 }
 
-#message {
+#message,
+#guide {
   align-self: center;
   max-width: 26rem;
 }
@@ -50,4 +51,21 @@ calcite-panel calcite-notice {
 
 .sources-line span {
   min-width: 0;
+}
+
+/* The areas you are standing in: there is no marker to look at when you're inside one. */
+.inside-row {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.inside-row[hidden] {
+  display: none;
+}
+
+/* Matching instructions stay at the top, clear of the ground you need to tap. */
+#guide {
+  margin-bottom: auto;
 }

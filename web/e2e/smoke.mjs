@@ -110,6 +110,8 @@ async function testLens(browser) {
 
   await page.click("#explore");
   await page.waitForTimeout(1500);
+  const labels = await page.evaluate(() => window.lens.scene.labels);
+  check("lens: names nearby features with their distance", labels.length > 1 && labels.every((text) => / \d+ m$/.test(text)), labels.slice(0, 3).join(", "));
   const target = await page.evaluate(() => {
     for (let x = 10; x < 380; x += 6) {
       for (let y = 200; y < 500; y += 6) if (window.lens.scene.pick(x, y)) return { x, y };
@@ -123,11 +125,33 @@ async function testLens(browser) {
     const attributes = await page.locator("#feature-list calcite-list-item").count();
     check("lens: shows a tapped feature's attributes", attributes > 0, `${attributes} attributes`);
     await page.evaluate(() => (document.querySelector("#feature-sheet").open = false));
+    // Let the sheet finish closing: opening another mid-transition confuses focus handling.
+    await page.waitForTimeout(800);
   }
 
   const descriptions = () =>
     page.evaluate(() => [...document.querySelectorAll("#layer-list calcite-list-item")].map((item) => item.getAttribute("description") ?? ""));
   const within = /· \d+ within 250 m/;
+
+  // Match a marker to the real world: tap it, then tap where it belongs.
+  if (target) {
+    await page.click("#open-align");
+    await page.click("#match");
+    await page.waitForTimeout(600);
+    await page.mouse.click(target.x, target.y);
+    await page.waitForTimeout(300);
+    const prompt = (await page.textContent("#guide-text")) ?? "";
+    check("lens: asks where a tapped marker really is", prompt.startsWith("Now tap the ground"), prompt);
+    const spot = { x: 150, y: 520 };
+    const key = await page.evaluate(({ x, y }) => window.lens.scene.tapAt(x, y).feature?.key, target);
+    await page.mouse.click(spot.x, spot.y);
+    await page.waitForTimeout(600);
+    const moved = await page.evaluate((k) => window.lens.scene.screenPosition(k), key);
+    const off = moved ? Math.hypot(moved.x - spot.x, moved.y - spot.y) : Infinity;
+    check("lens: moves a matched marker to where it was tapped", off < 4, `${off.toFixed(1)} px away`);
+    check("lens: counts the match", (await page.evaluate(() => window.lens.scene.matchCount)) === 1);
+    await page.click("#guide-done");
+  }
 
   await page.click("#open-layers");
   // Wait for every found layer to report how much it has nearby.
@@ -151,7 +175,9 @@ async function testLens(browser) {
   await page.waitForFunction(() => document.querySelectorAll("#site-list calcite-list-item").length > 1, null, { timeout: 30_000 }).catch(() => {});
   const sites = await page.evaluate(() => [...document.querySelectorAll("#site-list calcite-list-item")].map((item) => item.getAttribute("label")));
   check("lens: lists Hub sites covering the location", sites.length > 1, sites.slice(0, 3).join(", "));
-  await page.locator("#site-list calcite-list-item calcite-action").first().click();
+  // The sheet is still sliding up; a click aimed at where the star was a moment ago misses it.
+  await page.waitForTimeout(800);
+  await page.locator("#site-list .favorite-toggle").first().click();
   await page.waitForTimeout(300);
   const favorites = await page.evaluate(() => window.lens.book.listFavorites().map((site) => site.title));
   check("lens: stars a site as a favourite", favorites.length === 1, favorites.join(", "));
@@ -169,6 +195,41 @@ async function testLens(browser) {
   await page.close();
 }
 
+/** Areas and lines: boundaries drawn, and the area you stand in named at the top. */
+async function testLensAreas(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 } });
+  await context.addInitScript(() =>
+    localStorage.setItem(
+      "lens.layers",
+      JSON.stringify([
+        {
+          id: "dc-wards",
+          title: "Ward boundaries (2012)",
+          source: "DC Office of Planning",
+          url: "https://services.arcgis.com/bkrWlSKcjUDFDtgw/arcgis/rest/services/DC_Wards_2012/FeatureServer/0",
+          labelField: "NAME",
+          radius: 50,
+        },
+      ]),
+    ),
+  );
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${BASE}/lens.html?lat=38.8895&lon=-77.0022`);
+  await page.waitForFunction(() => window.lens?.scene.inside.length > 0, null, { timeout: 60_000 }).catch(() => {});
+  const inside = await page.evaluate(() => window.lens.scene.inside.map((feature) => feature.label));
+  check("lens: knows which area you are standing in", inside.join() === "Ward 6", inside.join(", "));
+  await page.click("#explore");
+  const chip = (await page.locator("#inside calcite-button").first().textContent().catch(() => "")) ?? "";
+  check("lens: names that area at the top of the view", chip.includes("In Ward 6"), chip);
+  await page.locator("#inside calcite-button").first().click();
+  await page.waitForFunction(() => document.querySelectorAll("#feature-list calcite-list-item").length > 0, null, { timeout: 30_000 }).catch(() => {});
+  check("lens: opens the area's details from its name", (await page.locator("#feature-list calcite-list-item").count()) > 0);
+  check("lens areas: has no script errors", errors.length === 0, errors.join("; "));
+  await context.close();
+}
+
 try {
   await waitForServer();
   // Software rendering so WebGL works on machines without a GPU.
@@ -178,6 +239,7 @@ try {
   await testDesigner(browser, "phone", { width: 390, height: 780 });
   await testCards(browser);
   await testLens(browser);
+  await testLensAreas(browser);
   await browser.close();
 } finally {
   server.kill();

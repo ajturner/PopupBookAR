@@ -30,8 +30,9 @@ import {
 } from "./hub";
 import { LensLayer, type LayerSeed, type LensFeature } from "./layers";
 import { NEARBY_RADIUS, arrangeByCount, countNearby, eachLimited } from "./nearby";
-import { LensScene, type LensMode } from "./scene";
+import { LensScene, type LensMode, type Tap } from "./scene";
 import { OrientationSensor, watchLocation, type LocationFix } from "./sensors";
+import { PositionFilter } from "./smoothing";
 import { SourceBook, describeSources, effectiveSources, type EffectiveSources } from "./sources";
 import { load, save } from "./store";
 
@@ -96,6 +97,7 @@ const active = new Map<string, LensLayer>();
 const activeSeeds = new Map<string, LayerSeed>();
 const drawn = new Map<string, number | "loading" | "failed">();
 
+const steady = new PositionFilter();
 const book = new SourceBook();
 /** Hub sites covering this place; null until looked up. */
 let nearSites: HubSite[] | null = null;
@@ -129,6 +131,30 @@ function updateStatus(): void {
 }
 
 scene.onModeChange = updateStatus;
+
+/** Areas the viewer is standing in are named at the top of the view; tap one for its details. */
+const MAX_INSIDE = 3;
+scene.onInsideChange = (features) => {
+  const row = $("inside");
+  row.hidden = features.length === 0;
+  const chips = features.slice(0, MAX_INSIDE).map((feature) => {
+    const chip = document.createElement("calcite-button") as any;
+    chip.scale = "s";
+    chip.round = true;
+    chip.kind = "inverse";
+    chip.iconStart = "pin-tear";
+    chip.textContent = `In ${feature.label}`;
+    chip.addEventListener("click", () => void showFeature(feature));
+    return chip;
+  });
+  if (features.length > MAX_INSIDE) {
+    const more = document.createElement("calcite-chip") as any;
+    more.scale = "s";
+    more.textContent = `+${features.length - MAX_INSIDE} more`;
+    chips.push(more);
+  }
+  row.replaceChildren(...chips);
+};
 
 /** A dismissible message above the view, for things the person should know but needn't act on. */
 function note(text: string): void {
@@ -464,6 +490,7 @@ function siteRow(site: HubSite): HTMLElement {
     const favorite = book.isFavorite(site.url);
     const star = document.createElement("calcite-action") as any;
     star.slot = "actions-end";
+    star.className = "favorite-toggle";
     star.icon = "star";
     star.active = favorite;
     if (favorite) star.style.setProperty("--calcite-action-text-color-press", "var(--calcite-color-status-warning)");
@@ -623,10 +650,12 @@ function onFix(fix: LocationFix): void {
   if (!hasRealFix) {
     // First real fix: everything so far was placed around the preview location.
     hasRealFix = true;
+    steady.update(fix);
     scene.setOrigin(fix);
     placeChanged();
   } else {
-    scene.setViewer(fix);
+    // Fixes wander by metres even when standing still; the view follows a steadied position.
+    scene.setViewer(steady.update(fix));
     const smallestRadius = Math.min(NEARBY_RADIUS, ...[...active.values()].map((layer) => layer.radius));
     if (distanceMeters(fix, queryCenter) > smallestRadius * 0.5) void reloadActiveLayers();
   }
@@ -642,7 +671,7 @@ async function start(): Promise<void> {
 
   try {
     if (await LensScene.xrSupported()) {
-      await scene.startXR($("overlay"), (feature) => feature && void showFeature(feature));
+      await scene.startXR($("overlay"), handleTap);
     } else {
       await scene.startWindow();
       // Laptops expose the orientation API without a sensor behind it, so wait for a real reading.
@@ -692,6 +721,70 @@ async function showFeature(feature: LensFeature): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- matching
+
+/**
+ * Matching a marker to the real world, in two taps: the marker, then the spot
+ * on the ground where the thing it marks really is.
+ */
+let matching: { step: "pick" } | { step: "place"; feature: LensFeature } | null = null;
+
+function guide(text: string | null): void {
+  ($("guide") as any).open = text !== null;
+  if (text !== null) $("guide-text").textContent = text;
+}
+
+function describeAlignment(): string {
+  const parts: string[] = [];
+  if (scene.matchCount > 0) {
+    const markers = `${scene.matchCount} marker${scene.matchCount === 1 ? "" : "s"} matched`;
+    parts.push(scene.rotationMatched ? `${markers}: position and rotation corrected.` : `${markers}: position corrected.`);
+  }
+  if (scene.mode === "xr") {
+    const { ground, anchored } = scene.tracking;
+    parts.push(ground ? "Ground found." : "Still looking for the ground: point the phone at the ground a few steps ahead.");
+    if (anchored) parts.push("Held to the world by the phone's tracking.");
+  }
+  return parts.join(" ");
+}
+
+function updateAlignment(): void {
+  $("align-status").textContent = describeAlignment();
+  $("match-clear").hidden = scene.matchCount === 0;
+}
+
+function startMatching(): void {
+  setOpen("align-sheet", false);
+  $("welcome").hidden = true;
+  matching = { step: "pick" };
+  guide("Tap a marker for something you can see in the real world.");
+}
+
+function stopMatching(): void {
+  matching = null;
+  guide(null);
+}
+
+function handleTap(tap: Tap): void {
+  if (!matching) {
+    if (tap.feature) void showFeature(tap.feature);
+    return;
+  }
+  if (matching.step === "pick") {
+    if (!tap.feature) return guide("That wasn't a marker. Tap a marker for something you can see in the real world.");
+    matching = { step: "place", feature: tap.feature };
+    return guide(`Now tap the ground where “${tap.feature.label}” really is.`);
+  }
+  if (!tap.ground) return guide(`Tap a spot on the ground, below the horizon, where “${matching.feature.label}” really is.`);
+  scene.match(matching.feature.key, tap.ground);
+  matching = { step: "pick" };
+  guide(
+    scene.rotationMatched
+      ? "Position and rotation corrected. Match another marker to refine, or tap Done."
+      : "Moved into place. To correct rotation too, match a second marker at least 5 m from the first.",
+  );
+}
+
 // ------------------------------------------------------------------ wiring
 
 function setOpen(sheetId: string, open: boolean): void {
@@ -728,7 +821,16 @@ $("open-map").addEventListener("click", () => {
   setOpen("map-sheet", true);
   void ensureMap();
 });
-$("open-align").addEventListener("click", () => setOpen("align-sheet", true));
+$("open-align").addEventListener("click", () => {
+  updateAlignment();
+  setOpen("align-sheet", true);
+});
+$("match").addEventListener("click", startMatching);
+$("match-clear").addEventListener("click", () => {
+  scene.clearMatches();
+  updateAlignment();
+});
+$("guide-done").addEventListener("click", stopMatching);
 $("open-sources").addEventListener("click", () => {
   setOpen("layers-sheet", false);
   setOpen("sources-sheet", true);
@@ -755,8 +857,12 @@ $("trim").addEventListener("calciteSliderInput", (event) => {
   scene.headingTrim = Number((event.target as any).value);
 });
 $("realign").addEventListener("click", () => {
-  if (lastFix) scene.setOrigin(lastFix);
-  else scene.align();
+  if (lastFix) {
+    steady.reset();
+    steady.update(lastFix);
+    scene.setOrigin(lastFix);
+  } else scene.align();
+  updateAlignment();
   void reloadActiveLayers();
 });
 
@@ -766,8 +872,7 @@ const canvas = $<HTMLCanvasElement>("gl");
 canvas.addEventListener("pointerdown", (e) => (pressed = { x: e.clientX, y: e.clientY }));
 canvas.addEventListener("pointerup", (e) => {
   if (!pressed || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
-  const feature = scene.pick(e.clientX, e.clientY);
-  if (feature) void showFeature(feature);
+  handleTap(scene.tapAt(e.clientX, e.clientY));
 });
 
 // In AR, taps on the interface must not also count as taps on the world.
