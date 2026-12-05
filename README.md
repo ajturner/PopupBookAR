@@ -16,6 +16,9 @@ The project has two implementations:
 
 ## Web prototype
 
+**Live:** https://ajturner.github.io/PopupBookAR/ (rebuilt and published by GitHub Actions on each merge to
+`main` that touches `web/`). Open it on a phone to use the camera, location and compass; no local server needed.
+
 ```bash
 cd web
 npm install

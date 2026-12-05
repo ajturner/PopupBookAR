@@ -10,14 +10,13 @@ Last reviewed: 4 December 2026.
 The web prototype has never run on a phone. Do this before porting anything, so the port starts from
 a design that has been tried in the street.
 
-- [ ] Run the web lens on the iPhone in camera mode (`npm run dev:phone`): location, compass alignment,
+- [ ] Run the web lens on the iPhone in camera mode (from the live link, or `npm run dev:phone`): location, compass alignment,
       labels, distance rings, areas, match-a-marker
 - [ ] Run it in AR mode on an ARCore Android phone, if one can be borrowed: ground finding, world anchor,
       compass averaging
 - [ ] Print the card deck at 100% and try card tracking on a table under ordinary indoor light
 - [ ] Write down what felt wrong and turn each finding into an item below
-- [ ] Deploy `web/dist` somewhere with HTTPS so the prototype can be opened from a link
-      (`.github/workflows/web.yml` builds it already)
+- [ ] Confirm the GitHub Pages deploy works after merging: https://ajturner.github.io/PopupBookAR/
 
 ## Before native work starts
 
