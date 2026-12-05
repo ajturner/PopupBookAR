@@ -72,7 +72,7 @@ The two parts that matter most for iteration speed:
   | `calibration.ts` | Fits the scene to markers matched by hand |
   | `designer/rules.ts`, `deck.ts` | Card game scoring |
 
-  `view.ts`, `shapes.ts`, `smoothing.ts` and `calibration.ts` arrive with the AR usability work in
+  `view.ts`, `shapes.ts`, `smoothing.ts` and `calibration.ts` came with the AR usability work in
   pull request #3.
 
 - **Positioning is one interface with four sources.** Everything above it asks "where am I, which

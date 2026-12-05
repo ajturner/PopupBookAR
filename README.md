@@ -16,6 +16,9 @@ The project has two implementations:
 
 ## Web prototype
 
+**Live:** https://ajturner.github.io/PopupBookAR/ (rebuilt and published by GitHub Actions on each merge to
+`main` that touches `web/`). Open it on a phone to use the camera, location and compass; no local server needed.
+
 ```bash
 cd web
 npm install
@@ -83,6 +86,10 @@ npm run dev:phone    # HTTPS on your local network with a self-signed certificat
 Everything above is exercised automatically in a desktop browser, including the camera code paths with a
 simulated camera. **Nothing has been tried on a physical phone yet**, so AR mode, compass alignment and
 tracking of printed cards under real lighting are untested.
+
+## Next steps
+
+The running list is in [`TODO.md`](TODO.md).
 
 ## Unity app
 
