@@ -84,6 +84,10 @@ Everything above is exercised automatically in a desktop browser, including the 
 simulated camera. **Nothing has been tried on a physical phone yet**, so AR mode, compass alignment and
 tracking of printed cards under real lighting are untested.
 
+## Next steps
+
+The running list is in [`TODO.md`](TODO.md).
+
 ## Unity app
 
 The plan for turning the prototype into a native app is in
