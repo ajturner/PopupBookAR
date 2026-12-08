@@ -1,0 +1,50 @@
+{
+  "$comment": "Parfocal source registry. Short names for sources used often; see SPEC.md, 'The source registry'.",
+  "sources": [
+    {
+      "name": "dc-trees",
+      "title": "DC street trees",
+      "description": "Street trees maintained by DDOT's Urban Forestry Division, one point per tree.",
+      "kind": "arcgis-layer",
+      "url": "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Urban_Tree_Canopy/MapServer/23",
+      "item": "f6c3c04113944f23a7993f2e603abaf2",
+      "hub": "opendata.dc.gov",
+      "region": [-77.12, 38.79, -76.9, 38.996],
+      "roles": {
+        "label": "CMMN_NM",
+        "commonName": "CMMN_NM",
+        "scientificName": "SCI_NM"
+      },
+      "subject": { "scheme": "inaturalist/taxon", "from": "scientificName" }
+    },
+    {
+      "name": "inat",
+      "title": "iNaturalist observations",
+      "description": "Research-grade iNaturalist observations near the location.",
+      "kind": "inaturalist",
+      "url": "https://api.inaturalist.org/v1/observations",
+      "roles": {
+        "label": "taxon.preferred_common_name",
+        "commonName": "taxon.preferred_common_name",
+        "scientificName": "taxon.name",
+        "time": "observed_on"
+      },
+      "subject": { "scheme": "inaturalist/taxon", "field": "taxon.id" }
+    },
+    {
+      "name": "ebird-recent",
+      "title": "eBird recent sightings",
+      "description": "Recent bird sightings near the location. Needs the person's own eBird key, held by the app and never put in a link.",
+      "kind": "ebird",
+      "url": "https://api.ebird.org/v2/data/obs/geo/recent",
+      "requiresKey": true,
+      "roles": {
+        "label": "comName",
+        "commonName": "comName",
+        "scientificName": "sciName",
+        "time": "obsDt"
+      },
+      "subject": { "scheme": "ebird/species", "field": "speciesCode" }
+    }
+  ]
+}

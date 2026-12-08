@@ -230,6 +230,40 @@ async function testLensAreas(browser) {
   await context.close();
 }
 
+/** A Parfocal link from FieldKey: a place, the tree inventory, a subject to highlight, and the way back. */
+async function testLensLink(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const link =
+    "lens.html?lat=38.89292&lng=-77.0021&radius=200&label=Ironwood+on+Capitol+Hill&src.trees=dc-trees" +
+    "&subject=inaturalist/taxon/54768&from=fieldkey&return=https://ajturner.github.io/fieldkey/trees/%23/taxon/54768";
+  await page.goto(`${BASE}/${link}`);
+  // Events can draw first; wait for the trees themselves.
+  await page.waitForFunction(() => window.lens?.scene.features.some((f) => f.emphasis), null, { timeout: 60_000 }).catch(() => {});
+  const state = await page.evaluate(() => ({
+    layers: [...window.lens.active.keys()],
+    emphasized: window.lens.scene.features.filter((f) => f.emphasis).map((f) => f.label),
+    status: document.getElementById("status-location").textContent,
+    back: { hidden: document.getElementById("back").hidden, href: document.getElementById("back").href, text: document.getElementById("back").textContent },
+  }));
+  check("lens link: opens the linked tree layer", state.layers.includes("dc-trees"), state.layers.join(", "));
+  check("lens link: highlights the subject's trees", state.emphasized.length > 0 && state.emphasized.every((l) => l === "Ironwood"), state.emphasized.slice(0, 3).join(", "));
+  check("lens link: names the linked place", state.status.includes("Ironwood on Capitol Hill"), state.status);
+  check("lens link: offers the way back", !state.back.hidden && state.back.text === "FieldKey" && state.back.href.includes("fieldkey"), state.back.text);
+
+  // Open the nearest highlighted tree: its sheet links on to FieldKey and NatureScope.
+  const key = await page.evaluate(() => window.lens.scene.features.find((f) => f.emphasis)?.key);
+  await page.evaluate((k) => window.lens.showFeature?.(k), key);
+  await page.waitForFunction(() => document.querySelectorAll("#feature-list calcite-list-item[data-href]").length > 0, null, { timeout: 30_000 }).catch(() => {});
+  const hrefs = await page.evaluate(() => [...document.querySelectorAll("#feature-list calcite-list-item[data-href]")].map((item) => item.dataset.href));
+  check("lens link: links the tree to FieldKey's page for it", hrefs.some((h) => h.startsWith("https://ajturner.github.io/fieldkey/trees/?") && h.endsWith("#/taxon/54768")), hrefs[0] ?? "none");
+  check("lens link: links the spot to NatureScope", hrefs.some((h) => h.startsWith("https://naturescope.netlify.app/?") && h.endsWith("#/here")), hrefs[1] ?? "none");
+  check("lens link: has no script errors", errors.length === 0, errors.join("; "));
+  await context.close();
+}
+
 try {
   await waitForServer();
   // Software rendering so WebGL works on machines without a GPU.
@@ -240,6 +274,7 @@ try {
   await testCards(browser);
   await testLens(browser);
   await testLensAreas(browser);
+  await testLensLink(browser);
   await browser.close();
 } finally {
   server.kill();
