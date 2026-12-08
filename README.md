@@ -72,7 +72,17 @@ npm run dev:phone    # HTTPS on your local network with a self-signed certificat
   not hidden behind real buildings: that needs depth sensing, which is not built.
 - Lines are drawn as ribbons on the ground and areas get a low wall along their boundary; both are named
   at the point nearest you. The areas you are standing in are named at the top of the view.
-- Useful URL parameters: `?lat=..&lon=..` simulates a location, `?catalog=opendata.dc.gov` adds a Hub site to your sources.
+- The lens reads [Parfocal](https://github.com/ajturner/parfocal) links, the URL convention shared with FieldKey,
+  NatureScope, explore and PocketMaps. For example:
+  `lens.html?lat=38.8929&lng=-77.0021&label=Capitol+Hill&src.trees=dc-trees&subject=inaturalist/taxon/54768&filter.trees.DBH=10..`
+  opens at that place (not your own location, unless you are within 5 km of it), shows DC's street trees 10 inches
+  across or wider, and highlights American hornbeams in gold. `from` and `return` add a button back to the app that
+  sent you. `src=` also takes a layer URL, an ArcGIS Online item id or a Hub site (`src=opendata.dc.gov`; the older
+  `catalog=` still works). Layers from a link aren't remembered for the next visit.
+- A tree's details link on to FieldKey ("Learn to recognize it") and NatureScope ("The story of this spot") at the
+  tree's own position. The lens never puts your location into a link.
+- `web/src/shared/parfocal.ts` and `parfocal-sources.json` are copied unchanged from the Parfocal repo; update them
+  there and copy them again.
 
 ### Community Designer
 

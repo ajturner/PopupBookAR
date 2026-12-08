@@ -51,3 +51,9 @@ export function normalizeDegrees(angle: number): number {
 export function formatDistance(meters: number): string {
   return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
 }
+
+/** Compass bearing from `from` to `to`, degrees clockwise from true north. Good for short distances. */
+export function bearingDegrees(from: LatLon, to: LatLon): number {
+  const { east, north } = toEastNorth(to, from);
+  return normalizeDegrees((Math.atan2(east, north) * 180) / Math.PI);
+}
