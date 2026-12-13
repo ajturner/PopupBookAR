@@ -341,7 +341,7 @@ function truncate(value: string, warn: (m: string) => void): string {
 function point(value: string, warn: (m: string) => void): LatLng | undefined {
   const parts = value.split(",").map((p) => Number(p.trim()));
   if ((parts.length === 2 || parts.length === 3) && parts.every(Number.isFinite)) {
-    const [lat, lng, alt] = parts;
+    const [lat = NaN, lng = NaN, alt] = parts;
     if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return alt === undefined ? { lat, lng } : { lat, lng, alt };
   }
   warn(`target "${value}" is not lat,lng or lat,lng,alt.`);
@@ -351,7 +351,7 @@ function point(value: string, warn: (m: string) => void): LatLng | undefined {
 function bbox(value: string, warn: (m: string) => void): [number, number, number, number] | undefined {
   const parts = value.split(",").map((p) => Number(p.trim()));
   if (parts.length === 4 && parts.every(Number.isFinite)) {
-    const [w, s, e, n] = parts;
+    const [w = NaN, s = NaN, e = NaN, n = NaN] = parts;
     if (Math.abs(w) <= 180 && Math.abs(e) <= 180 && Math.abs(s) <= 90 && Math.abs(n) <= 90 && s <= n) {
       return [w, s, e, n];
     }
@@ -402,8 +402,8 @@ export function parseSubject(value: string): Subject | undefined {
     parts.pop();
   }
   if (parts.length < 3 || parts.some((p) => p === "")) return undefined;
-  const scheme = parts[0].toLowerCase();
-  return { scheme, type: parts[1], id: parts.slice(2).join("/"), exact, known: RESERVED.has(scheme) };
+  const scheme = (parts[0] ?? "").toLowerCase();
+  return { scheme, type: parts[1] ?? "", id: parts.slice(2).join("/"), exact, known: RESERVED.has(scheme) };
 }
 
 export function formatSubject(subject: Subject | string): string {
@@ -417,7 +417,7 @@ export function formatSubject(subject: Subject | string): string {
 export function classifySource(raw: string): SourceRef | undefined {
   const prefix = /^(item|url|hub|name):(.*)$/i.exec(raw);
   if (prefix) {
-    const [, kind, rest] = prefix;
+    const [, kind = "", rest = ""] = prefix;
     switch (kind.toLowerCase()) {
       case "item": {
         const m = ITEM_ID.exec(rest);
@@ -456,7 +456,8 @@ export function classifySource(raw: string): SourceRef | undefined {
 }
 
 function item(m: RegExpExecArray): SourceRef {
-  return m[2] === undefined ? { kind: "item", id: m[1].toLowerCase() } : { kind: "item", id: m[1].toLowerCase(), layer: Number(m[2]) };
+  const id = (m[1] ?? "").toLowerCase();
+  return m[2] === undefined ? { kind: "item", id } : { kind: "item", id, layer: Number(m[2]) };
 }
 
 function resolveSources(pending: Array<{ alias?: string; raw: string }>, warn: (m: string) => void): Source[] {
@@ -701,7 +702,7 @@ export function toArcGISWhere(field: string, pattern: Pattern | string, options:
     }
   };
   const clauses = p.terms.map(clause);
-  const body = clauses.length > 1 ? `(${clauses.join(" OR ")})` : clauses[0];
+  const body = clauses.length > 1 ? `(${clauses.join(" OR ")})` : (clauses[0] ?? "1=1");
   return p.not ? `NOT (${body})` : body;
 }
 
