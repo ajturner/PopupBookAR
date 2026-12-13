@@ -262,6 +262,15 @@ export class LensScene {
     this.viewer = viewer;
   }
 
+  /** Every feature drawn, nearest first. */
+  get features(): LensFeature[] {
+    return [...this.markers.values()].sort((a, b) => a.distance - b.distance).map((marker) => marker.feature);
+  }
+
+  featureFor(key: string): LensFeature | null {
+    return this.markers.get(key)?.feature ?? null;
+  }
+
   /** Replace everything drawn for one layer. */
   setFeatures(layerId: string, features: LensFeature[]): void {
     this.removeLayer(layerId);
@@ -749,7 +758,7 @@ export class LensScene {
     const lens = camera instanceof THREE.ArrayCamera && camera.cameras.length ? camera.cameras[0] : camera;
     const projection = (lens as THREE.PerspectiveCamera).projectionMatrix.elements;
     const pool = [...this.markers.values()]
-      .filter((marker) => !marker.inside && (marker.distance < LABEL_RANGE || marker.feature.shape === "event"))
+      .filter((marker) => !marker.inside && (marker.distance < LABEL_RANGE || marker.feature.shape === "event" || marker.feature.emphasis))
       .sort((a, b) => a.distance - b.distance)
       .slice(0, LABEL_POOL);
 
@@ -772,7 +781,7 @@ export class LensScene {
         halfWidth,
         halfHeight,
         showing: marker.labelWanted,
-        important: marker.feature.shape === "event",
+        important: marker.feature.shape === "event" || Boolean(marker.feature.emphasis),
       });
     }
 

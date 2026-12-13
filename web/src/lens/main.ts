@@ -14,7 +14,7 @@ import "@esri/calcite-components/components/calcite-sheet";
 import "@esri/calcite-components/components/calcite-slider";
 import "@esri/calcite-components/components/calcite-switch";
 
-import { distanceMeters, formatDistance, type LatLon } from "../shared/geo";
+import { bearingDegrees, distanceMeters, formatDistance, type LatLon } from "../shared/geo";
 import { EVENTS_LAYER_ID, EVENTS_RADIUS, eventFeatures, searchEventsNear, type HubEvent } from "./events";
 import {
   HUB_WIDE,
@@ -29,12 +29,25 @@ import {
   type HubSite,
 } from "./hub";
 import { LensLayer, type LayerSeed, type LensFeature } from "./layers";
+import {
+  REGISTRY,
+  cleanScientificName,
+  describeHeading,
+  linksOut,
+  planFromUrl,
+  scientificNameField,
+  subjectClause,
+  whereFor,
+  type LinkedLayer,
+  type Taxon,
+} from "./link";
 import { NEARBY_RADIUS, arrangeByCount, countNearby, eachLimited } from "./nearby";
 import { LensScene, type LensMode, type Tap } from "./scene";
 import { OrientationSensor, watchLocation, type LocationFix } from "./sensors";
 import { PositionFilter } from "./smoothing";
 import { SourceBook, describeSources, effectiveSources, type EffectiveSources } from "./sources";
 import { load, save } from "./store";
+import { taxaById, taxonByName } from "./taxa";
 
 /** U.S. Capitol: where the preview opens before a real location is known. */
 const PREVIEW_LOCATION: LatLon = { lat: 38.89099, lon: -77.00037 };
@@ -79,12 +92,23 @@ const LAYERS_KEY = "lens.layers";
 const EVENTS_KEY = "lens.events";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const params = new URLSearchParams(location.search);
+
+// ------------------------------------------------------------------- link
+
+/** What the address asks for, in the shared Parfocal convention (ajturner/parfocal). */
+const plan = planFromUrl(location.href, STARTER_LAYERS);
+/** Layers the link named, by seed id, with the alias its filters use. */
+const linked = new Map<string, LinkedLayer>(plan.layers.map((l) => [l.seed.id, l]));
+/** A linked place farther than this from the person is shown as if they were there. */
+const LINK_REACH = 5_000;
+/** The link's subjects, looked up on iNaturalist so they can be matched by scientific name. */
+const taxaReady = plan.taxa.length ? taxaById(plan.taxa) : Promise.resolve(new Map<string, Taxon | null>());
 
 // ------------------------------------------------------------------ state
 
-const simulated: LatLon | null =
-  params.has("lat") && params.has("lon") ? { lat: Number(params.get("lat")), lon: Number(params.get("lon")) } : null;
+const simulated: LatLon | null = plan.place ? { lat: plan.place.lat, lon: plan.place.lon } : null;
+/** Set once a real fix lands near the linked place, so the lens follows the person from then on. */
+let followDevice = !simulated;
 
 let here: LatLon = simulated ?? PREVIEW_LOCATION;
 let hasRealFix = false;
@@ -125,7 +149,7 @@ function updateStatus(): void {
   $("status-location").textContent = lastFix
     ? `${where} ±${Math.round(lastFix.accuracy)} m`
     : simulated
-      ? `${where} (simulated)`
+      ? `${plan.place?.label ?? where} (linked place)`
       : "U.S. Capitol (preview)";
   $("stop").hidden = scene.mode !== "window";
 }
@@ -183,12 +207,12 @@ function rememberLayers(): void {
   save(LAYERS_KEY, [...activeSeeds.values()]);
 }
 
-async function activate(seed: LayerSeed): Promise<void> {
+async function activate(seed: LayerSeed, remember = true): Promise<void> {
   const layer = new LensLayer(seed, layerCounter++);
   active.set(seed.id, layer);
   activeSeeds.set(seed.id, seed);
   drawn.set(seed.id, "loading");
-  rememberLayers();
+  if (remember) rememberLayers();
   scheduleRender();
   try {
     await layer.load();
@@ -199,8 +223,28 @@ async function activate(seed: LayerSeed): Promise<void> {
     return;
   }
   if (active.get(seed.id) !== layer) return;
+  await applyLink(layer);
+  if (active.get(seed.id) !== layer) return;
   mapApi?.add(layer);
   await loadLayer(layer);
+}
+
+/** Field names by role for a layer: from the link, or from the registry when the layer is one it names. */
+function rolesFor(seedId: string): Record<string, string> {
+  return linked.get(seedId)?.roles ?? REGISTRY.find((s) => s.name === seedId)?.roles ?? {};
+}
+
+/** The link's filters and subject, applied to one layer once its fields are known. */
+async function applyLink(layer: LensLayer): Promise<void> {
+  if (!plan.link.filters.length && !plan.taxa.length) return;
+  const taxa = await taxaReady;
+  const fields = layer.fieldTypes();
+  const roles = rolesFor(layer.id);
+  const alias = linked.get(layer.id)?.alias ?? "";
+  const { where, notes } = whereFor(plan.link.filters, { alias, roles, labelField: layer.labelFieldName }, fields, taxa);
+  layer.filterWhere = where;
+  layer.highlightWhere = subjectClause(plan.taxa.map((id) => `inaturalist/taxon/${id}`), roles, fields, taxa);
+  if (notes.length) note(notes.join(" "));
 }
 
 function deactivate(seed: LayerSeed): void {
@@ -645,6 +689,15 @@ function placeChanged(): void {
 }
 
 function onFix(fix: LocationFix): void {
+  if (!followDevice) {
+    // Opened at a linked place: follow the person only if they are actually there.
+    if (simulated && distanceMeters(fix, simulated) > LINK_REACH) {
+      note(`You're ${formatDistance(distanceMeters(fix, simulated))} from ${plan.place?.label ?? "the linked place"}, so the lens shows it as if you were there. Drag to look around.`);
+      stopWatching?.();
+      return;
+    }
+    followDevice = true;
+  }
   lastFix = fix;
   here = fix;
   if (!hasRealFix) {
@@ -663,11 +716,13 @@ function onFix(fix: LocationFix): void {
   updateStatus();
 }
 
+let stopWatching: (() => void) | null = null;
+
 async function start(): Promise<void> {
   $("welcome").hidden = true;
   // Motion access must be requested inside the tap that started this.
   await orientation.start();
-  if (!simulated) watchLocation(onFix, note);
+  if (!stopWatching) stopWatching = watchLocation(onFix, note);
 
   try {
     if (await LensScene.xrSupported()) {
@@ -719,6 +774,38 @@ async function showFeature(feature: LensFeature): Promise<void> {
     item.setAttribute("description", name);
     list.append(item);
   }
+  if (layer) void addLinksOut(feature, layer);
+}
+
+/** "Learn to recognize it" and "The story of this spot": the same place, opened in the other apps. */
+async function addLinksOut(feature: LensFeature, layer: LensLayer): Promise<void> {
+  let taxonId: string | undefined;
+  const field = scientificNameField(rolesFor(layer.id), layer.fieldTypes());
+  if (field) {
+    try {
+      const raw = await layer.valueOf(feature.objectId, field);
+      const name = typeof raw === "string" ? cleanScientificName(raw) : null;
+      taxonId = name ? (await taxonByName(name))?.id : undefined;
+    } catch (error) {
+      console.warn("Could not name this feature's taxon", error);
+    }
+  }
+  // The person may have opened another feature while this was being looked up.
+  if ($("feature-panel").getAttribute("heading") !== feature.label) return;
+  const registryName = REGISTRY.find((s) => s.name === layer.id || `link:${s.name}` === layer.id)?.name;
+  const links = linksOut({ label: feature.label, position: feature.position, taxonId, source: registryName }, location.href);
+  const groupEl = document.createElement("calcite-list-item-group");
+  groupEl.setAttribute("heading", "Open in");
+  for (const link of links) {
+    const item = document.createElement("calcite-list-item") as any;
+    item.label = link.title;
+    item.description = link.app === "fieldkey" ? "FieldKey" : "NatureScope";
+    item.iconStart = link.app === "fieldkey" ? "leaf" : "book";
+    item.addEventListener("calciteListItemSelect", () => window.open(link.url, "_blank", "noopener"));
+    item.dataset.href = link.url;
+    groupEl.append(item);
+  }
+  $("feature-list").append(groupEl);
 }
 
 // ---------------------------------------------------------------- matching
@@ -882,22 +969,73 @@ $("overlay").addEventListener("beforexrselect", (event) => {
 
 // --------------------------------------------------------------- start-up
 
-// A site named in the address joins the sources, e.g. ?catalog=opendata.dc.gov
-if (params.has("catalog")) {
-  const url = normalizeSiteUrl(params.get("catalog")!);
+// Hub sites named in the address join the sources: ?src=opendata.dc.gov, or the older ?catalog=
+for (const site of plan.sites) {
+  const url = normalizeSiteUrl(site);
   if (url !== HUB_WIDE.url && !book.isSelected(url)) {
     book.setSelected({ url, title: new URL(url).host, org: "", views: 0, bounds: null }, true);
   }
 }
 
 // Bring back the layers that were on last time. On a first visit in DC, open
-// with street trees so the first screen is never empty.
+// with street trees so the first screen is never empty. A link with
+// srcmode=only shows its own layers and nothing else.
 const remembered = load<LayerSeed[] | null>(LAYERS_KEY, null);
-const opening = remembered ?? (distanceMeters(here, PREVIEW_LOCATION) <= STARTER_RANGE ? [STARTER_LAYERS[0]] : []);
+const opening = plan.only
+  ? []
+  : (remembered ?? (distanceMeters(here, PREVIEW_LOCATION) <= STARTER_RANGE && !plan.layers.length ? [STARTER_LAYERS[0]] : []));
 for (const seed of opening) void activate(seed);
+// Layers from a link are shown but not remembered: the next plain visit opens as before.
+for (const { seed } of plan.layers) if (!active.has(seed.id)) void activate(seed, false);
+void openLinkedItems();
+
+async function openLinkedItems(): Promise<void> {
+  for (const item of plan.items) {
+    try {
+      const response = await fetch(`https://www.arcgis.com/sharing/rest/content/items/${item.id}?f=json`);
+      const info = (await response.json()) as { url?: string; title?: string; owner?: string; type?: string };
+      if (!info.url || !/Feature Service|Map Service/.test(info.type ?? "")) throw new Error("not a layer");
+      const url = /\/\d+\/?$/.test(info.url) ? info.url : `${info.url.replace(/\/$/, "")}/${item.layer ?? 0}`;
+      const seed: LayerSeed = { id: `link:${url}`, title: info.title ?? "Linked layer", source: info.owner ?? "ArcGIS Online", url };
+      linked.set(seed.id, { alias: item.alias, seed, roles: {} });
+      if (!active.has(seed.id)) void activate(seed, false);
+    } catch (error) {
+      console.warn(`Could not open item ${item.id}`, error);
+      note(`The ArcGIS item ${item.id} couldn't be opened as a layer.`);
+    }
+  }
+}
+
+// Coming from another app: a way back to it.
+if (plan.back) {
+  const back = $("back") as any;
+  back.href = plan.back.url;
+  back.textContent = plan.back.name;
+  back.hidden = false;
+}
+
+// Which way to face. The compass always decides; this is only a hint.
+{
+  const notes = [...plan.notes];
+  if (plan.facing) {
+    const bearing =
+      "heading" in plan.facing ? plan.facing.heading : bearingDegrees(simulated ?? here, plan.facing.target);
+    notes.unshift(`Face ${describeHeading(bearing)}${plan.place?.label ? ` from ${plan.place.label}` : ""}.`);
+  }
+  if (notes.length) note(notes.join(" "));
+}
 
 void loadEvents();
 updateStatus();
 
 // Handle for automated checks.
-(window as any).lens = { scene, active, book };
+(window as any).lens = {
+  scene,
+  active,
+  book,
+  plan,
+  showFeature: (key: string) => {
+    const feature = scene.featureFor(key);
+    if (feature) void showFeature(feature);
+  },
+};

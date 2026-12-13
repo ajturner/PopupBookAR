@@ -3,7 +3,7 @@
 The running list of next steps. Tick items off as they land and add new ones as they come up.
 The reasoning behind the native app items is in [`docs/native-app-plan.md`](docs/native-app-plan.md).
 
-Last reviewed: 4 December 2026.
+Last reviewed: 7 December 2026.
 
 ## Now
 
@@ -17,6 +17,19 @@ a design that has been tried in the street.
 - [ ] Print the card deck at 100% and try card tracking on a table under ordinary indoor light
 - [ ] Write down what felt wrong and turn each finding into an item below
 - [ ] Confirm the GitHub Pages deploy works after merging: https://ajturner.github.io/PopupBookAR/
+
+## Hyperlocal links (Parfocal)
+
+The tree loop between the lens and FieldKey, then the other apps. Convention: https://github.com/ajturner/parfocal
+
+- [x] Lens reads Parfocal links: place, sources, filters, subject highlight, facing hint, way back
+- [x] Lens links a tree to FieldKey and NatureScope
+- [ ] Try the loop on a phone: FieldKey → "Find them in AR" → lens → back
+- [ ] FieldKey: read `subject`, add "Find them in AR" links
+- [ ] NatureScope: read parameters before the hash, open linked pages without sign-in, links out
+- [ ] PocketMaps: accept `src`/`filter`, and a `qr=popupbookar` preset so each place opens in the lens
+- [ ] Lens: an on-screen arrow toward `target`, in place of the text hint
+- [ ] Lens: translate CQL2 filters (skipped with a note today)
 
 ## Before native work starts
 

@@ -9,11 +9,15 @@ import type Graphic from "@arcgis/core/Graphic.js";
 import * as centroidOperator from "@arcgis/core/geometry/operators/centroidOperator.js";
 import { getDisplayedColor } from "@arcgis/core/symbols/support/symbolUtils.js";
 import type { LatLon } from "../shared/geo";
+import type { FieldType } from "./link";
 
 const PAGE_SIZE = 500;
 const MAX_FEATURES = 1500;
 
 /** Colours assigned to layers whose own symbol colour can't be read. */
+/** Bright gold: what a link is about stands out from every publisher color. */
+const HIGHLIGHT = "#ffd43b";
+
 const PALETTE = ["#2f9e44", "#e03131", "#1971c2", "#f08c00", "#9c36b5", "#0c8599", "#d6336c", "#5f3dc4"];
 
 export type FeatureKind = "point" | "line" | "polygon";
@@ -30,6 +34,8 @@ export interface LensFeature {
   /** Vertices for lines and polygon outlines. */
   paths: LatLon[][];
   color: string;
+  /** The link's subject: drawn in the highlight color and named first. */
+  emphasis?: boolean;
   /** Marker style; pins unless stated. */
   shape?: "pin" | "event";
   /** Shown under the name when the feature is opened, in place of its layer's name. */
@@ -61,6 +67,10 @@ export class LensLayer {
   readonly radius: number;
   private readonly fallbackColor: string;
   private labelField: string | null;
+  /** From a link's filters: only features matching this are drawn. */
+  filterWhere: string | null = null;
+  /** From a link's subject: features matching this are highlighted. */
+  highlightWhere: string | null = null;
 
   constructor(seed: LayerSeed, index: number) {
     this.id = seed.id;
@@ -94,11 +104,44 @@ export class LensLayer {
     }
   }
 
+  get labelFieldName(): string | null {
+    return this.labelField;
+  }
+
+  /** The layer's fields and what each holds, once loaded. */
+  fieldTypes(): Map<string, FieldType> {
+    const types = new Map<string, FieldType>();
+    for (const field of this.layer.fields ?? []) {
+      const t = field.type;
+      types.set(
+        field.name,
+        t === "string" ? "string" : t === "date" || t === "date-only" || t === "timestamp-offset" ? "date"
+          : ["double", "single", "integer", "small-integer", "big-integer", "long"].includes(t) ? "number" : "other",
+      );
+    }
+    return types;
+  }
+
+  /** One attribute of one feature, for building links. */
+  async valueOf(objectId: number | string, field: string): Promise<unknown> {
+    const query = this.layer.createQuery();
+    query.objectIds = [objectId as number];
+    query.outFields = [field];
+    query.returnGeometry = false;
+    const result = await this.layer.queryFeatures(query);
+    return result.features[0]?.attributes?.[field];
+  }
+
+  private whereClause(extra?: string | null): string {
+    const parts = [this.layer.definitionExpression, this.filterWhere, extra].filter((p): p is string => Boolean(p));
+    return parts.length ? parts.map((p) => (parts.length > 1 ? `(${p})` : p)).join(" AND ") : "1=1";
+  }
+
   /** Features within this layer's radius of `center`, paged up to a safe cap. */
   async queryAround(center: LatLon): Promise<LensFeature[]> {
     const oidField = this.layer.objectIdField;
     const query = this.layer.createQuery();
-    query.where = this.layer.definitionExpression || "1=1";
+    query.where = this.whereClause();
     query.geometry = new Point({ longitude: center.lon, latitude: center.lat, spatialReference: { wkid: 4326 } });
     query.distance = this.radius;
     query.units = "meters";
@@ -119,6 +162,21 @@ export class LensLayer {
         if (feature) features.push(feature);
       }
       if (!page.exceededTransferLimit || page.features.length === 0) break;
+    }
+    if (this.highlightWhere && features.length) {
+      try {
+        const highlight = query.clone();
+        highlight.where = this.whereClause(this.highlightWhere);
+        const ids = new Set(await this.layer.queryObjectIds(highlight));
+        for (const feature of features) {
+          if (ids.has(feature.objectId as number)) {
+            feature.emphasis = true;
+            feature.color = HIGHLIGHT;
+          }
+        }
+      } catch (error) {
+        console.warn(`Could not highlight in ${this.title}`, error);
+      }
     }
     return features;
   }
